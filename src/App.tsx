@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, ArrowLeftRight, Bell, BookOpen, Boxes, CalendarClock, CheckCircle2, ClipboardCheck,
-  Coins, FileBarChart, Home, Info, Landmark, Lock, LogOut, Menu, PackageCheck, ReceiptText,
-  Settings as SettingsIcon, Truck, Wallet, Warehouse, X,
+  Coins, Download, FileBarChart, Home, Info, Landmark, Lock, LogOut, Menu, PackageCheck, ReceiptText,
+  Settings as SettingsIcon, Truck, Wallet, Warehouse, X, CloudOff, CloudUpload, RefreshCw, FileSpreadsheet,
 } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
 import { activeWarehouses, can, computeAlerts, ROLE_NAMES, warehouseName } from './lib';
@@ -11,6 +11,7 @@ import Dashboard from './screens/Dashboard';
 import { IssuanceScreen, PackagingScreen, ReceiptsScreen, SummaryScreen } from './screens/Warehouse';
 import { ChartScreen, CurrenciesScreen, ExpensesScreen, JournalsScreen, ReportsScreen } from './screens/Accounting';
 import SettingsScreen from './screens/Settings';
+import ExcelImportScreen from './screens/ExcelImport';
 import { InventoryScreen, TransfersScreen } from './screens/Operations';
 import { BankRecScreen, PeriodsScreen } from './screens/AccountingOps';
 import type { RouteParam, ScreenId } from './types';
@@ -39,6 +40,9 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
     { id: 'bankrec', label: 'المطابقة البنكية', icon: <Landmark size={19} />, show: (r) => can(r as never, 'accounting.create') || can(r as never, 'reports.view') },
     { id: 'periods', label: 'إقفال الفترات', icon: <CalendarClock size={19} />, show: (r) => can(r as never, 'accounting.post') || can(r as never, 'settings.manage') || can(r as never, 'reports.view') },
   ] },
+  { title: 'البيانات', items: [
+    { id: 'import', label: 'استيراد من إكسل', icon: <FileSpreadsheet size={19} />, show: (r) => can(r as never, 'settings.manage') || can(r as never, 'receipts.create') || can(r as never, 'issuance.create') },
+  ] },
   { title: 'الإدارة', items: [
     { id: 'settings', label: 'الإعدادات والقوائم', icon: <SettingsIcon size={19} />, show: ALL },
   ] },
@@ -60,13 +64,15 @@ function Toasts() {
 }
 
 function Shell() {
-  const { db, currentUser, setSessionUser, update, lastSync, toasts, activeWarehouseId, setActiveWarehouseId } = useStore();
+  const { db, currentUser, setSessionUser, update, lastSync, toasts, activeWarehouseId, setActiveWarehouseId, recovered, online, pending, pendingSizeKB, syncing, syncNow, cloudUrl } = useStore();
   const [screen, setScreen] = useState<ScreenId>('dashboard');
   const [param, setParam] = useState<RouteParam | undefined>(undefined);
   const [locked, setLocked] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
   const [installEvt, setInstallEvt] = useState<Event | null>(null);
+  const [recoveryDismissed, setRecoveryDismissed] = useState(false);
+
   const lastActiveRef = useRef<number>(Date.now());
   const hiddenAtRef = useRef<number | null>(null);
 
@@ -165,7 +171,8 @@ function Shell() {
       case 'currencies': return <CurrenciesScreen />;
       case 'periods': return <PeriodsScreen />;
       case 'bankrec': return <BankRecScreen />;
-      case 'settings': return <SettingsScreen routeParam={param} />;
+      case 'import': return <ExcelImportScreen />;
+      case 'settings': return <SettingsScreen routeParam={param} navigate={navigate} />;
       default: return <Dashboard navigate={navigate} />;
     }
   })();
@@ -184,7 +191,7 @@ function Shell() {
         <div className="sidebar-foot">
           {installEvt && (
             <button className="btn btn-gold btn-sm w-full mb-14" onClick={() => { (installEvt as unknown as { prompt: () => void }).prompt(); }}>
-              📲 تثبيت التطبيق على الجهاز
+              <Download size={15} /> تثبيت التطبيق على الجهاز
             </button>
           )}
           <div className="user-chip">
@@ -225,7 +232,15 @@ function Shell() {
               ))}
             </select>
           )}
-          <span className="sync-pill sink-hide-m"><span className="sync-dot" /> مزمن لحظياً · {new Date(lastSync).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
+          {pending && pending.count > 0 && (
+            <button className="pending-chip sink-hide-m" onClick={() => void syncNow()} disabled={syncing} title="رفع التعديلات المعلّقة الآن">
+              {syncing ? <RefreshCw size={14} className="spin-slow" /> : <CloudUpload size={14} />}
+              {pending.count} تعديلاً معلّقاً — مزامنة الآن
+            </button>
+          )}
+          <span className={`sync-pill sink-hide-m ${online ? '' : 'offline'}`} title={online ? 'جميع التعديلات محفوظة ومتزامنة لحظياً بين نوافذ هذا الجهاز' : 'لا يوجد اتصال بالشبكة — التعديلات تُحفظ محلياً وتُزامن عند عودة الاتصال'}>
+            <span className="sync-dot" /> {online ? 'مُزامن لحظياً' : 'يعمل دون اتصال'} · {new Date(lastSync).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+          </span>
 
           <div className="bell-wrap">
             <button className={`bell-btn ${alerts.length ? 'has-alerts' : ''}`} onClick={() => setBellOpen((o) => !o)} aria-label="التنبيهات">
@@ -237,11 +252,11 @@ function Shell() {
                 <div style={{ position: 'fixed', inset: 0, zIndex: 55 }} onClick={() => setBellOpen(false)} />
                 <div className="bell-drop" style={{ zIndex: 60 }}>
                   <div className="bell-drop-head">
-                    <span>🔔 التنبيهات ({alerts.length})</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><Bell size={16} /> التنبيهات ({alerts.length})</span>
                     <button className="btn btn-ghost btn-sm" onClick={() => navigate('dashboard')}>لوحة التحكم</button>
                   </div>
                   <div style={{ maxHeight: 380, overflowY: 'auto' }}>
-                    {alerts.length === 0 && <p className="text-center muted small" style={{ padding: 22 }}>لا تنبيهات حالياً 🎉</p>}
+                    {alerts.length === 0 && <p className="text-center muted small" style={{ padding: 22 }}>لا توجد تنبيهات حالياً — كل الأرصدة والدفعات سليمة</p>}
                     {alerts.slice(0, 12).map((a) => (
                       <button key={a.id} className="bell-item" onClick={() => navigate(a.screen, { search: a.search, highlightId: a.highlightId })}>
                         <span className={`sev sev-${a.severity}`} />
@@ -258,6 +273,32 @@ function Shell() {
           <button className="icon-btn red" title="تسجيل الخروج" onClick={logout}><LogOut size={17} /></button>
         </header>
 
+        {!online && (
+          <div className="recovery-banner is-offline" role="status">
+            <CloudOff size={18} />
+            <span style={{ flex: 1 }}>
+              <b>وضع عدم الاتصال الكامل:</b> لا يوجد اتصال بالشبكة — التطبيق يعمل بشكل كامل وتُحفظ كل العمليات على هذا الجهاز.
+              {pending && pending.count > 0
+                ? <span className="small" style={{ display: 'block', marginTop: 2 }}>يوجد {pending.count} تعديلاً معلّقاً (≈ {pendingSizeKB} ك.ب) بانتظار المزامنة — ستُرفع تلقائياً فور عودة الشبكة.</span>
+                : <span className="small" style={{ display: 'block', marginTop: 2 }}>أي تعديل تجريه الآن سيُسجَّل في قائمة الانتظار ويُزامن تلقائياً عند عودة الاتصال.</span>}
+            </span>
+          </div>
+        )}
+        {recovered && !recoveryDismissed && (
+          <div className={`recovery-banner ${recovered.status === 'reset' ? 'is-reset' : 'is-repaired'}`} role="status">
+            <AlertCircle size={18} />
+            <span style={{ flex: 1 }}>
+              <b>{recovered.status === 'reset' ? 'أُعيدت تهيئة البيانات تلقائياً:' : 'أُصلحت البيانات تلقائياً:'}</b> {recovered.reason}
+              <span className="small" style={{ display: 'block', marginTop: 2 }}>
+                {recovered.status === 'reset'
+                  ? 'النسخة المحفوظة على هذا الجهاز كانت تالفة، فاستُخدمت بيانات سليمة. يمكنك تنزيل النسخة التالفة من الإعدادات ← النسخ الاحتياطي.'
+                  : 'حُفظت بقية البيانات كما هي. راجع الإعدادات ← النسخ الاحتياطي لفحص السلامة وتنزيل نسخة.'}
+              </span>
+            </span>
+            <button className="btn btn-ghost btn-sm" onClick={() => navigate('settings', { settingsTab: 'backup' })}>فتح النسخ الاحتياطي</button>
+            <button className="icon-btn" onClick={() => setRecoveryDismissed(true)} aria-label="إخفاء"><X size={15} /></button>
+          </div>
+        )}
         <main className="content" key={screen + JSON.stringify(param ?? {})}>{screenEl}</main>
       </div>
 

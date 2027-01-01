@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen, Camera, CircleCheck, Coins, FileSpreadsheet, FileText, Landmark, Lock, MessageCircle,
-  Pencil, Plus, Scale, Trash2, TrendingDown, TrendingUp, Wallet,
+  AlertTriangle, BookOpen, Camera, CircleCheck, Coins, FileSpreadsheet, FileText, Hourglass, Info, Landmark, Lock, MessageCircle,
+  Pencil, Plus, Scale, Trash2, TrendingDown, TrendingUp, Wallet, ArrowDownCircle, ArrowUpCircle, Phone,
 } from 'lucide-react';
 import { useStore } from '../store';
 import {
   accountBalance, can, exportExcel, fmtDateShort, fmtKg, fmtNum, isLocked, money, partyName, printSheet,
   toBase, todayISO, TYPE_NAMES, uid,
 } from '../lib';
+import { AGING_BUCKETS, agingReport, cashFlowReport, cashAccounts } from '../aging';
 import { AttachmentsInput, Badge, ComboSelect, ConfirmDialog, EmptyState, Field, Modal, PageHeader, PartySelect, SearchBox } from '../ui';
 import type { Account, AccountType, DB, Expense, Journal, JournalLine, RouteParam } from '../types';
 
@@ -152,7 +153,7 @@ export function JournalsScreen({ routeParam }: { routeParam?: RouteParam }) {
         subtitle="قيود مزدوجة متوازنة — آلية من المخازن أو يدوية مع إرفاق صور المستندات"
         actions={canCreate ? <button className="btn btn-primary" onClick={openCreate}><Plus size={17} /> قيد يومية جديد</button> : undefined}
       />
-      {unbalanced && <div className="callout callout-danger"><span>⚠ توجد قيود غير متوازنة في الدفاتر — راجع ميزان المراجعة فوراً.</span></div>}
+      {unbalanced && <div className="callout callout-danger"><AlertTriangle size={16} /><span>توجد قيود غير متوازنة في الدفاتر — راجع ميزان المراجعة فوراً.</span></div>}
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))' }}>
         <div className="kpi-card"><div className="kpi-icon tone-navy-bg"><BookOpen size={20} /></div><div className="kpi-value">{fmtNum(db.journals.length)}</div><div className="kpi-label">قيداً في الدفاتر</div></div>
         <div className="kpi-card"><div className="kpi-icon tone-teal-bg"><Wallet size={20} /></div><div className="kpi-value">{money(totalDebit)}</div><div className="kpi-label">إجمالي المدين (ريال) — المعروض</div></div>
@@ -545,7 +546,7 @@ export function ExpensesScreen() {
 /* ============================================================
    التقارير المالية
 ============================================================ */
-type ReportTab = 'statement' | 'trial' | 'income' | 'balance' | 'itemprofit';
+type ReportTab = 'statement' | 'trial' | 'income' | 'balance' | 'itemprofit' | 'aging' | 'cashflow';
 
 export function ReportsScreen({ routeParam }: { routeParam?: RouteParam }) {
   const { db, currentUser } = useStore();
@@ -553,6 +554,10 @@ export function ReportsScreen({ routeParam }: { routeParam?: RouteParam }) {
   const [partyId, setPartyId] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [agingAsOf, setAgingAsOf] = useState(todayISO());
+  const [agingSide, setAgingSide] = useState<'all' | 'receivable' | 'payable'>('all');
+  const [cashMonths, setCashMonths] = useState(6);
+  const [openAgingParty, setOpenAgingParty] = useState<string | null>(null);
   useEffect(() => { if (routeParam?.reportTab) setTab(routeParam.reportTab as ReportTab); }, [routeParam?.reportTab]);
 
   const allowed = currentUser ? can(currentUser.role, 'reports.view') : false;
@@ -608,6 +613,9 @@ export function ReportsScreen({ routeParam }: { routeParam?: RouteParam }) {
     }).sort((a, b) => b.net - a.net);
   }, [db]);
 
+  const aging = useMemo(() => agingReport(db, agingAsOf), [db, agingAsOf]);
+  const cash = useMemo(() => cashFlowReport(db, cashMonths, agingAsOf), [db, cashMonths, agingAsOf]);
+
   if (!allowed) {
     return (
       <div className="page-enter">
@@ -639,6 +647,8 @@ export function ReportsScreen({ routeParam }: { routeParam?: RouteParam }) {
     { id: 'income', label: 'قائمة الدخل', icon: <TrendingUp size={15} /> },
     { id: 'balance', label: 'الميزانية العمومية', icon: <Landmark size={15} /> },
     { id: 'itemprofit', label: 'ربحية الأصناف', icon: <Coins size={15} /> },
+    { id: 'aging', label: 'أعمار الذمم', icon: <Hourglass size={15} /> },
+    { id: 'cashflow', label: 'القائمة النقدية', icon: <Wallet size={15} /> },
   ];
 
   return (
@@ -700,7 +710,7 @@ export function ReportsScreen({ routeParam }: { routeParam?: RouteParam }) {
               <button className="btn btn-ghost btn-sm" onClick={() => exportExcel('ميزان المراجعة', ['الرمز', 'الحساب', 'التصنيف', 'مدين', 'دائن', 'الرصيد'], trial.rows.map((r) => [r.a.code, r.a.name, TYPE_NAMES[r.a.type], r.d, r.c, r.bal]))}><FileSpreadsheet size={14} /> Excel</button>
             </div>
           </div>
-          <Badge tone={Math.abs(trial.td - trial.tc) < 1 ? 'green' : 'red'}>{Math.abs(trial.td - trial.tc) < 1 ? '✓ الميزان متوازن' : `⚠ فرق ${money(Math.abs(trial.td - trial.tc))}`}</Badge>
+          <Badge tone={Math.abs(trial.td - trial.tc) < 1 ? 'green' : 'red'}>{Math.abs(trial.td - trial.tc) < 1 ? 'الميزان متوازن' : `فرق ${money(Math.abs(trial.td - trial.tc))}`}</Badge>
           <div className="table-wrap mt-14">
             <table className="data">
               <thead><tr><th>الرمز</th><th>الحساب</th><th>التصنيف</th><th>مجموع مدين</th><th>مجموع دائن</th><th>الرصيد</th></tr></thead>
@@ -747,7 +757,7 @@ export function ReportsScreen({ routeParam }: { routeParam?: RouteParam }) {
         <div className="report-box anim-rise">
           <div className="report-head">
             <h3>الميزانية العمومية</h3>
-            <Badge tone={balance.balanced ? 'green' : 'red'}>{balance.balanced ? '✓ الميزانية متوازنة' : '⚠ غير متوازنة — راجع القيود'}</Badge>
+            <Badge tone={balance.balanced ? 'green' : 'red'}>{balance.balanced ? 'الميزانية متوازنة' : 'غير متوازنة — راجع القيود'}</Badge>
           </div>
           <div className="grid-2">
             <div>
@@ -780,6 +790,216 @@ export function ReportsScreen({ routeParam }: { routeParam?: RouteParam }) {
             </table>
           </div>
           <p className="small muted mt-14">المصروفات غير الموزعة على صنف محدد تُعرض مجمّعة في قائمة الدخل ولا تُحمَّل هنا — وزّعها من شاشة المصروفات بحقل «تحميل التكلفة على صنف».</p>
+        </div>
+      )}
+
+      {tab === 'aging' && (
+        <div className="report-box anim-rise">
+          <div className="report-head">
+            <h3>أعمار الذمم — المستحقات والمطلوبات حسب عمر الدين</h3>
+            <div className="flex gap-8" style={{ flexWrap: 'wrap' }}>
+              <button className="btn btn-ghost btn-sm" onClick={() => printSheet(
+                'تقرير أعمار الذمم',
+                `${db.settings.establishmentName} — حتى تاريخ ${fmtDateShort(agingAsOf)} (تسوية FIFO)`,
+                ['الطرف', 'النوع', ...AGING_BUCKETS.map((b) => b.label), 'الإجمالي', 'أقدم فاتورة', 'العمر (يوم)'],
+                [...(agingSide !== 'payable' ? aging.receivables.map((p) => [`${p.partyName}`, 'عميل / ذمة مدينة', ...p.buckets.map((v) => (v ? money(v) : '')), money(p.balance), fmtDateShort(p.oldestDate), p.oldestDays]) : []),
+                 ...(agingSide !== 'receivable' ? aging.payables.map((p) => [`${p.partyName}`, 'مورد / ذمة دائنة', ...p.buckets.map((v) => (v ? money(v) : '')), money(p.balance), fmtDateShort(p.oldestDate), p.oldestDays]) : [])],
+                ['الإجمالي', '', ...AGING_BUCKETS.map((_, i) => money(aging.recTotals.buckets[i] + aging.payTotals.buckets[i])), money(aging.recTotals.balance + aging.payTotals.balance), '', ''],
+              )}><FileText size={14} /> طباعة / PDF</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => exportExcel('أعمار الذمم', ['الطرف', 'النوع', 'الرصيد', ...AGING_BUCKETS.map((b) => b.label), 'أقدم فاتورة', 'العمر (يوم)'],
+                [...aging.receivables.map((p) => [p.partyName, 'عميل', p.balance, ...p.buckets, p.oldestDate, p.oldestDays]),
+                 ...aging.payables.map((p) => [p.partyName, 'مورد', p.balance, ...p.buckets, p.oldestDate, p.oldestDays])])}><FileSpreadsheet size={14} /> Excel</button>
+            </div>
+          </div>
+
+          <div className="form-grid" style={{ marginBottom: 16 }}>
+            <Field label="التقرير حتى تاريخ"><input type="date" className="inp" value={agingAsOf} onChange={(e) => setAgingAsOf(e.target.value || todayISO())} /></Field>
+            <Field label="طبيعة الذمة">
+              <select className="inp" value={agingSide} onChange={(e) => setAgingSide(e.target.value as typeof agingSide)}>
+                <option value="all">الاثنان معاً</option>
+                <option value="receivable">ذمم مدينة (عملاء)</option>
+                <option value="payable">ذمم دائنة (موردون)</option>
+              </select>
+            </Field>
+          </div>
+
+          <div className="callout callout-info">
+            <Info size={16} />
+            <span>تُسوّى الدفعات والتحصيلات بأقدم الفواتير أولاً (FIFO)، ثم تُوزَّع الذمم المفتوحة على الشرائح العمرية حسب تاريخ الفاتورة. الزبائن المتأخرون يظهرون في الشرائح الحمراء (٦١ يومًا وأكثر) — تواصل معهم مباشرة من زر الواتساب.</span>
+          </div>
+
+          {[
+            { title: 'الذمم المدينة (مستحقات لنا على العملاء)', kind: 'receivable' as const, rows: aging.receivables, totals: aging.recTotals, tone: 'green' as const },
+            { title: 'الذمم الدائنة (مستحقات علينا للموردين)', kind: 'payable' as const, rows: aging.payables, totals: aging.payTotals, tone: 'amber' as const },
+          ].filter((sec) => agingSide === 'all' || agingSide === sec.kind).map((sec) => (
+            <div key={sec.kind} style={{ marginBottom: 22 }}>
+              <div className="flex items-center gap-8 mb-14" style={{ flexWrap: 'wrap', justifyContent: 'space-between' }}>
+                <h4 style={{ fontSize: 15, fontWeight: 900, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {sec.kind === 'receivable' ? <ArrowDownCircle size={17} style={{ color: '#047857' }} /> : <ArrowUpCircle size={17} style={{ color: '#b45309' }} />}
+                  {sec.title}
+                </h4>
+                <Badge tone={sec.tone}>الإجمالي: {money(sec.totals.balance)} ريال</Badge>
+              </div>
+              {sec.rows.length === 0 ? (
+                <EmptyState icon={<Scale size={28} />} title="لا ذمم مفتوحة" desc="جميع الحسابات مسوّاة حتى هذا التاريخ." />
+              ) : (
+                <>
+                  <div className="table-wrap">
+                    <table className="data" style={{ minWidth: 780 }}>
+                      <thead>
+                        <tr>
+                          <th>الطرف</th>
+                          {AGING_BUCKETS.map((b) => <th key={b.label} className={b.from >= 61 ? 'aging-bad' : ''}>{b.label}</th>)}
+                          <th>الإجمالي</th>
+                          <th>أقدم فاتورة</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sec.rows.map((p) => (
+                          <Fragment key={p.partyId}>
+                            <tr className={openAgingParty === p.partyId ? 'row-open' : ''}>
+                              <td>
+                                <b style={{ cursor: 'pointer' }} onClick={() => setOpenAgingParty(openAgingParty === p.partyId ? null : p.partyId)}>
+                                  {p.partyName}
+                                </b>
+                                {p.oldestDays > 90 && <Badge tone="red"><AlertTriangle size={12} /> متأخرة {p.oldestDays} يوم</Badge>}
+                                <span className="small muted" style={{ display: 'block' }}>{p.docs.length} فاتورة مفتوحة</span>
+                              </td>
+                              {p.buckets.map((v, i) => (
+                                <td key={i} className="num" style={{ color: v ? (AGING_BUCKETS[i].from >= 61 ? '#b91c1c' : undefined) : '#c3d2d8' }}>
+                                  {v ? money(v) : '—'}
+                                </td>
+                              ))}
+                              <td className="num"><b>{money(p.balance)}</b></td>
+                              <td className="small">{fmtDateShort(p.oldestDate)} <span className="muted">({p.oldestDays} يوم)</span></td>
+                              <td>
+                                <div className="row-actions">
+                                  <button className="icon-btn" title="عرض الفواتير المفتوحة" onClick={() => setOpenAgingParty(openAgingParty === p.partyId ? null : p.partyId)}>
+                                    <FileText size={14} />
+                                  </button>
+                                  {p.phone && (
+                                    <a className="icon-btn" title="تذكير واتساب" target="_blank" rel="noreferrer"
+                                      href={`https://wa.me/${p.phone.replace(/[^\d]/g, '')}?text=${encodeURIComponent(`تذكير ودّي من ${db.settings.establishmentName}: الرصيد المستحق على حسابكم ${money(p.balance)} ريال، أقدم فاتورة بتاريخ ${fmtDateShort(p.oldestDate)} (${p.oldestDays} يوم). نرجو التسوية، شاكرين تعاونكم.`)}`}>
+                                      <Phone size={14} />
+                                    </a>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                            {openAgingParty === p.partyId && (
+                              <tr>
+                                <td colSpan={AGING_BUCKETS.length + 4} style={{ background: '#f7fbfc' }}>
+                                  <div className="small" style={{ fontWeight: 900, marginBottom: 8 }}>الفواتير المفتوحة — {p.partyName}</div>
+                                  <table className="data" style={{ minWidth: 520 }}>
+                                    <thead><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>المتبقي</th><th>العمر</th></tr></thead>
+                                    <tbody>
+                                      {p.docs.map((d, i) => (
+                                        <tr key={i}>
+                                          <td className="small">{fmtDateShort(d.date)}</td>
+                                          <td><span className="doc-ref">{d.ref}</span></td>
+                                          <td className="small">{d.description}</td>
+                                          <td className="num">{money(d.amount)}</td>
+                                          <td><Badge tone={d.ageDays > 90 ? 'red' : d.ageDays > 60 ? 'amber' : d.ageDays > 30 ? 'blue' : 'gray'}>{d.ageDays} يوم</Badge></td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td>الإجمالي</td>
+                          {sec.totals.buckets.map((v, i) => <td key={i} className="num">{money(v)}</td>)}
+                          <td className="num">{money(sec.totals.balance)}</td>
+                          <td colSpan={2} />
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
+          <div className="grid-3" style={{ marginTop: 8 }}>
+            <div className="sync-mini"><b className="up">{money(aging.recTotals.balance)}</b><span>صافي الذمم المدينة (لنا)</span></div>
+            <div className="sync-mini"><b className="down">{money(aging.payTotals.balance)}</b><span>صافي الذمم الدائنة (علينا)</span></div>
+            <div className="sync-mini"><b>{money(aging.recTotals.balance - aging.payTotals.balance)}</b><span>الصافي المتحقق قريباً</span></div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'cashflow' && (
+        <div className="report-box anim-rise">
+          <div className="report-head">
+            <h3>القائمة النقدية الشهرية (التدفقات النقدية — أساس نقدي)</h3>
+            <div className="flex gap-8" style={{ flexWrap: 'wrap' }}>
+              <button className="btn btn-ghost btn-sm" onClick={() => printSheet(
+                'القائمة النقدية الشهرية',
+                `${db.settings.establishmentName} — ${cashMonths} أشهر حتى ${fmtDateShort(agingAsOf)} — حسابات النقدية: ${cash.cashAccounts.map((a) => a.name).join('، ') || '—'}`,
+                ['الشهر', 'التدفقات الداخلة (تحصيلات)', 'التدفقات الخارجة (مدفوعات)', 'الصافي', 'الرصيد التراكمي'],
+                cash.months.map((m) => [m.label, money(m.inflow), money(m.outflow), money(m.net), money(m.closing)]),
+                ['الإجمالي', money(cash.totalIn), money(cash.totalOut), money(cash.totalIn - cash.totalOut), money(cash.closing)],
+              )}><FileText size={14} /> طباعة / PDF</button>
+              <button className="btn btn-ghost btn-sm" onClick={() => exportExcel('القائمة النقدية الشهرية', ['الشهر', 'داخل', 'خارج', 'الصافي', 'الرصيد التراكمي'],
+                cash.months.map((m) => [m.label, m.inflow, m.outflow, m.net, m.closing]))}><FileSpreadsheet size={14} /> Excel</button>
+            </div>
+          </div>
+
+          <div className="form-grid" style={{ marginBottom: 16 }}>
+            <Field label="عدد الأشهر">
+              <select className="inp" value={cashMonths} onChange={(e) => setCashMonths(Number(e.target.value))}>
+                <option value={3}>آخر 3 أشهر</option>
+                <option value={6}>آخر 6 أشهر</option>
+                <option value={12}>آخر 12 شهراً</option>
+              </select>
+            </Field>
+            <Field label="حتى تاريخ"><input type="date" className="inp" value={agingAsOf} onChange={(e) => setAgingAsOf(e.target.value || todayISO())} /></Field>
+          </div>
+
+          <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))' }}>
+            <div className="kpi-card"><div className="kpi-icon tone-navy-bg"><Wallet size={20} /></div><div className="kpi-value" style={{ fontSize: 21 }}>{money(cash.openingBalance)}</div><div className="kpi-label">الرصيد النقدي الافتتاحي</div></div>
+            <div className="kpi-card"><div className="kpi-icon tone-green-bg"><ArrowDownCircle size={20} /></div><div className="kpi-value up" style={{ fontSize: 21 }}>{money(cash.totalIn)}</div><div className="kpi-label">إجمالي التحصيلات / الإيداعات</div></div>
+            <div className="kpi-card"><div className="kpi-icon tone-red-bg"><ArrowUpCircle size={20} /></div><div className="kpi-value" style={{ fontSize: 21 }}>{money(cash.totalOut)}</div><div className="kpi-label">إجمالي المدفوعات</div></div>
+            <div className="kpi-card"><div className="kpi-icon tone-teal-bg"><TrendingUp size={20} /></div><div className={`kpi-value ${cash.closing >= 0 ? 'up' : 'down'}`} style={{ fontSize: 21 }}>{money(cash.closing)}</div><div className="kpi-label">الرصيد النقدي الختامي</div></div>
+          </div>
+
+          <div className="callout callout-info">
+            <Info size={16} />
+            <span>الحسابات النقدية المرصودة: {cash.cashAccounts.length ? cash.cashAccounts.map((a) => a.name).join(' • ') : 'لا توجد حسابات نقدية معرّفة'}. لا تشمل هذه القائمة حسابات العملاء أو المخزون — تُعرض فقط حركة الصندوق والبنوك الفعلية.</span>
+          </div>
+
+          <div className="table-wrap">
+            <table className="data">
+              <thead><tr><th>الشهر</th><th>الداخل (تحصيلات)</th><th>الخارج (مدفوعات)</th><th>الصافي</th><th>الرصيد التراكمي</th><th /></tr></thead>
+              <tbody>
+                {cash.months.map((m) => (
+                  <tr key={m.ym}>
+                    <td><b>{m.label}</b><span className="small muted" style={{ display: 'block' }}>{m.items.length} حركة</span></td>
+                    <td className="num up">{m.inflow ? money(m.inflow) : '—'}</td>
+                    <td className="num down">{m.outflow ? money(m.outflow) : '—'}</td>
+                    <td className="num"><Badge tone={m.net >= 0 ? 'green' : 'red'}>{money(m.net)}</Badge></td>
+                    <td className="num"><b>{money(m.closing)}</b></td>
+                    <td><Badge tone={m.items.length ? 'blue' : 'gray'}>{m.items.length} حركة</Badge></td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td>الإجمالي</td>
+                  <td className="num">{money(cash.totalIn)}</td>
+                  <td className="num">{money(cash.totalOut)}</td>
+                  <td className="num">{money(cash.totalIn - cash.totalOut)}</td>
+                  <td className="num">{money(cash.closing)}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
         </div>
       )}
     </div>

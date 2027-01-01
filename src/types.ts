@@ -318,7 +318,7 @@ export interface DB {
 
 export type ScreenId =
   | 'dashboard' | 'receipts' | 'packaging' | 'issuance' | 'summary' | 'transfers' | 'inventory'
-  | 'journals' | 'chart' | 'expenses' | 'reports' | 'currencies' | 'periods' | 'bankrec' | 'settings';
+  | 'journals' | 'chart' | 'expenses' | 'reports' | 'currencies' | 'periods' | 'bankrec' | 'import' | 'settings';
 
 export interface RouteParam {
   highlightId?: string;

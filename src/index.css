@@ -634,3 +634,164 @@ table.data tfoot td { background: #e8f3f4; font-weight: 900; border-top: 2px sol
 .w-full { width: 100%; }
 .badge-purple { background: #ede9fe; color: #5b21b6; }
 .badge-gold { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }
+
+/* ============ شريط استرجاع البيانات التلقائي ============ */
+.recovery-banner {
+  display: flex; align-items: flex-start; gap: 10px; margin: 14px 26px 0; padding: 12px 14px;
+  border-radius: 14px; font-size: 13px; line-height: 1.7; font-weight: 700;
+  animation: dropIn 0.35s cubic-bezier(0.22,1,0.36,1) both;
+}
+.recovery-banner.is-reset { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+.recovery-banner.is-repaired { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+.recovery-banner .small { font-weight: 500; opacity: 0.85; }
+@media (max-width: 900px) { .recovery-banner { margin: 12px 14px 0; flex-wrap: wrap; } }
+
+/* ============================================================
+   لمسات المظهر الاحترافي (أيقونات، حركات، تفاعلات)
+   ============================================================ */
+
+/* --- حركة الدخول لعناصر الصفحة بشكل متدرج --- */
+.page-enter > * { animation: fadeUp 0.5s cubic-bezier(0.22,1,0.36,1) both; }
+.page-enter > *:nth-child(1) { animation-delay: 0.02s; }
+.page-enter > *:nth-child(2) { animation-delay: 0.06s; }
+.page-enter > *:nth-child(3) { animation-delay: 0.10s; }
+.page-enter > *:nth-child(4) { animation-delay: 0.14s; }
+.page-enter > *:nth-child(5) { animation-delay: 0.18s; }
+.page-enter > *:nth-child(n+6) { animation-delay: 0.2s; }
+
+/* --- أيقونة رأس الصفحة: نبضة هالة + ميلان خفيف --- */
+.page-head-icon { position: relative; transition: transform 0.3s cubic-bezier(0.22,1,0.36,1); }
+.page-head-icon::after {
+  content: ''; position: absolute; inset: -4px; border-radius: 20px;
+  background: linear-gradient(135deg, rgba(8,145,178,0.35), rgba(13,148,136,0.25));
+  filter: blur(10px); opacity: 0.55; z-index: -1; animation: pulseGlow 3.2s ease-in-out infinite;
+}
+.page-head:hover .page-head-icon { transform: rotate(-6deg) scale(1.06); }
+@keyframes pulseGlow { 0%, 100% { opacity: 0.35; transform: scale(0.96); } 50% { opacity: 0.7; transform: scale(1.06); } }
+
+/* --- بريق يمرّ على الأزرار الرئيسية --- */
+.btn-primary, .btn-gold, .btn-danger { position: relative; overflow: hidden; }
+.btn-primary::after, .btn-gold::after, .btn-danger::after {
+  content: ''; position: absolute; top: 0; bottom: 0; width: 42%;
+  background: linear-gradient(100deg, transparent, rgba(255,255,255,0.35), transparent);
+  transform: translateX(-160%); transition: transform 0.7s cubic-bezier(0.22,1,0.36,1);
+  pointer-events: none;
+}
+.btn-primary:hover::after, .btn-gold:hover::after, .btn-danger:hover::after { transform: translateX(320%); }
+
+/* --- أيقونات الشرائح (tabs) --- */
+.tab-btn svg { transition: transform 0.25s cubic-bezier(0.22,1,0.36,1); }
+.tab-btn:hover svg { transform: translateY(-2px) scale(1.14); }
+.tab-btn.active svg { animation: tabPop 0.45s cubic-bezier(0.22,1,0.36,1) both; }
+@keyframes tabPop { 0% { transform: scale(0.8) rotate(-10deg); } 60% { transform: scale(1.18) rotate(4deg); } 100% { transform: scale(1) rotate(0); } }
+
+/* --- الشريط الجانبي: انزلاق الأيقونة عند التفعيل --- */
+.nav-item.active svg { animation: navIcon 0.5s cubic-bezier(0.22,1,0.36,1) both; }
+@keyframes navIcon { 0% { transform: scale(0.85) translateX(4px); } 55% { transform: scale(1.18) translateX(-2px); } 100% { transform: scale(1) translateX(0); } }
+
+/* --- التنقل السفلي (الجوال) --- */
+.bottom-nav-item svg { transition: transform 0.28s cubic-bezier(0.22,1,0.36,1); }
+.bottom-nav-item:active svg { transform: scale(0.88); }
+.bottom-nav-item.active { color: var(--teal-dark); }
+
+/* --- بطاقات قابلة للتفاعل --- */
+.card { transition: box-shadow 0.28s ease, border-color 0.28s ease, transform 0.28s cubic-bezier(0.22,1,0.36,1); }
+.card:hover { box-shadow: 0 12px 34px rgba(7,41,58,0.12); border-color: #cfe2e8; }
+.report-box { position: relative; overflow: hidden; }
+.report-box::before {
+  content: ''; position: absolute; inset-inline-start: 0; top: 0; bottom: 0; width: 4px;
+  background: linear-gradient(180deg, var(--cyan), var(--teal));
+}
+
+/* --- الجداول: رفع خفيف للسطر --- */
+table.data tbody tr:hover { background: linear-gradient(90deg, #f2f9fb, #f8fcfd); }
+table.data th { box-shadow: 0 2px 0 rgba(255,255,255,0.06); }
+table.data tbody tr { animation: fadeIn 0.35s ease both; }
+.row-actions .icon-btn:hover { transform: translateY(-2px) scale(1.08) rotate(-3deg); }
+
+/* --- الشارات: محاذاة الأيقونات --- */
+.badge svg { flex-shrink: 0; }
+.badge-green, .badge-amber, .badge-red, .badge-blue, .badge-teal, .badge-gray { transition: transform 0.2s ease; }
+.badge-green:hover, .badge-amber:hover, .badge-red:hover, .badge-blue:hover, .badge-teal:hover { transform: translateY(-1px); }
+
+/* --- التنبيهات الداخلية --- */
+.callout { position: relative; }
+.callout-danger { border-inline-start: 4px solid #ef4444; }
+.callout-warn { border-inline-start: 4px solid #f59e0b; }
+.callout-info { border-inline-start: 4px solid #0ea5e9; }
+.callout-ok { border-inline-start: 4px solid #10b981; }
+
+/* --- التوست: شريط عدّ تنازلي --- */
+.toast { position: relative; overflow: hidden; }
+.toast::after {
+  content: ''; position: absolute; bottom: 0; inset-inline-start: 0; height: 3px; width: 100%;
+  background: rgba(255,255,255,0.55); transform-origin: right; animation: toastTimer 4.5s linear forwards;
+}
+@keyframes toastTimer { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+/* --- حقول الإدخال: مؤشر تركيز أنعم --- */
+.inp:hover { border-color: #bcd6dd; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--teal-dark); }
+:focus-visible { outline: 2.5px solid rgba(8,145,178,0.55); outline-offset: 2px; border-radius: 10px; }
+
+/* --- أشرطة التقدم: لمعان متحرك --- */
+.progress-fill { position: relative; overflow: hidden; }
+.progress-fill::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.45), transparent);
+  background-size: 200% 100%; animation: shimmer 2.4s linear infinite;
+}
+
+/* --- الرسم البياني: تلميح القيمة عند المرور --- */
+.chart-col:hover .chart-val { color: var(--navy-2); transform: translateY(-2px); }
+.chart-val { transition: transform 0.2s ease, color 0.2s ease; }
+
+/* --- الشعار: نبضة توهج خفيفة --- */
+.hero-logo::after, .auth-logo::after, .sidebar-logo::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(179,18,46,0.14);
+}
+.hero-logo, .auth-logo, .sidebar-logo { position: relative; }
+
+/* --- شاشة الدخول: خلفية متحركة --- */
+.auth-screen { position: relative; overflow: hidden; }
+.auth-screen::before {
+  content: ''; position: absolute; inset: -30%;
+  background:
+    radial-gradient(closest-side, rgba(8,145,178,0.22), transparent 70%),
+    radial-gradient(closest-side, rgba(179,18,46,0.16), transparent 70%);
+  background-position: 20% 25%, 80% 75%; background-size: 60% 60%, 55% 55%; background-repeat: no-repeat;
+  animation: floaty 12s ease-in-out infinite; pointer-events: none;
+}
+
+/* --- مؤشر الاتصال --- */
+.sync-pill.offline { color: #92400e; background: #fffbeb; border-color: #fde68a; }
+.sync-pill.offline .sync-dot { background: var(--warn); }
+
+/* --- احترام تقليل الحركة (إعداد نظام التشغيل) --- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important; scroll-behavior: auto !important;
+  }
+}
+
+/* شريط وضع عدم الاتصال */
+.recovery-banner.is-offline { background: linear-gradient(120deg, #fffbeb, #fef3c7); border: 1px solid #fcd34d; color: #92400e; }
+.recovery-banner.is-offline svg { color: #b45309; }
+.pending-chip {
+  display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 800;
+  color: #92400e; background: #fffbeb; border: 1px solid #fde68a; padding: 6px 12px; border-radius: 99px;
+  animation: floaty 3s ease-in-out infinite;
+}
+.pending-chip button { border: none; background: #b45309; color: #fff; border-radius: 8px; font-size: 11px; font-weight: 800; padding: 3px 9px; }
+.sync-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.sync-mini { background: #f7fbfc; border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.sync-mini b { display: block; font-size: 15px; font-weight: 900; }
+.sync-mini span { font-size: 11.5px; color: var(--muted); font-weight: 700; }
+.spin-slow { animation: spin 2.4s linear infinite; }
+
+/* أعمار الذمم */
+table.data th.aging-bad { background: linear-gradient(180deg, #7f1d1d, #991b1b); }
+table.data tr.row-open td { background: #f0f7ff !important; }
+.aging-chip { display: inline-flex; align-items: center; gap: 6px; }

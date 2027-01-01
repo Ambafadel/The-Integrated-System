@@ -147,11 +147,11 @@ export function TransfersScreen({ routeParam }: { routeParam?: RouteParam }) {
                   <td><span className="doc-ref">{t.voucherNo}</span></td>
                   <td>{fmtDateShort(t.date)}</td>
                   <td className="small"><b>{warehouseName(db, t.fromWarehouseId)}</b> ← <b>{warehouseName(db, t.toWarehouseId)}</b></td>
-                  <td><Badge tone={t.stockType === 'المغلف' ? 'teal' : 'amber'}>{t.stockType === 'المغلف' ? '📦 مغلف' : '🐟 طازج'}</Badge></td>
+                  <td><Badge tone={t.stockType === 'المغلف' ? 'teal' : 'amber'}>{t.stockType === 'المغلف' ? 'مغلف' : 'طازج'}</Badge></td>
                   <td><b>{t.item}</b> — {t.size} <span className="muted">({t.packaging})</span></td>
                   <td><span className="key-cell">{keyOf(t.item, t.size, t.packaging)}</span></td>
                   <td className="num">{fmtKg(t.qty)} كغ</td>
-                  <td>{t.status === 'completed' ? <Badge tone="green">✓ مكتمل</Badge> : <Badge tone="amber">⏳ معلّق</Badge>}</td>
+                  <td>{t.status === 'completed' ? <Badge tone="green"><CircleCheck size={13} /> مكتمل</Badge> : <Badge tone="amber"><Hourglass size={13} /> معلّق</Badge>}</td>
                   <td className="small muted">{t.vehicle || '—'}{t.notes && <span style={{ display: 'block' }}>{t.notes}</span>}</td>
                   <td>
                     <div className="row-actions">
@@ -460,7 +460,7 @@ export function InventoryScreen() {
                       <td className="num">{c.lines.length}</td>
                       <td className="num up">{v.surplus ? money(v.surplus) : '—'}</td>
                       <td className="num down">{v.shortage ? money(v.shortage) : '—'}</td>
-                      <td>{c.status === 'approved' ? <Badge tone="green">✓ معتمَد</Badge> : <Badge tone="amber">⏳ مسودة</Badge>}</td>
+                      <td>{c.status === 'approved' ? <Badge tone="green"><CircleCheck size={13} /> معتمَد</Badge> : <Badge tone="amber"><Hourglass size={13} /> مسودة</Badge>}</td>
                       <td>
                         <div className="row-actions">
                           <button className="icon-btn" title={c.status === 'approved' ? 'عرض الاعتماد' : 'فتح العد الفعلي'} onClick={() => { setDetail(JSON.parse(JSON.stringify(c))); setConfirmApprove(false); }}><ClipboardCheck size={15} /></button>
@@ -481,7 +481,7 @@ export function InventoryScreen() {
       <div className="grid-2">
         {/* حدود دنيا */}
         <div className="card">
-          <div className="card-title">📏 حدود المخزون الدنيا
+          <div className="card-title"><Scale size={18} /> حدود المخزون الدنيا
             <span className="spacer" />
             {canSettings || canApprove ? <button className="btn btn-primary btn-sm" onClick={() => { setEditingMin(null); setMinForm({ warehouseId: activeWarehouseId !== 'all' ? activeWarehouseId : mainWarehouseIdOf(db), item: '', size: '', packaging: '', minPacked: 0, minRaw: 0 }); setMinModal(true); }}><Plus size={14} /> إضافة حد</button> : null}
           </div>
