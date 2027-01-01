@@ -556,4 +556,8 @@ export function fileToCompressedDataUrl(file: File): Promise<string> {
 export const sortByDateDesc = <T extends { date: string }>(arr: T[]) =>
   [...arr].sort((a, b) => b.date.localeCompare(a.date));
 
+/* ---------------- فحص سلامة البيانات ---------------- */
+export type { IntegrityIssue } from './lib/validate';
+export { validateDBShape, checkDBIntegrity, integritySummary, repairDB } from './lib/validate';
+
 export type { PackagingVoucher };

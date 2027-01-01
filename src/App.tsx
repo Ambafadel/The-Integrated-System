@@ -60,13 +60,14 @@ function Toasts() {
 }
 
 function Shell() {
-  const { db, currentUser, setSessionUser, update, lastSync, toasts, activeWarehouseId, setActiveWarehouseId } = useStore();
+  const { db, currentUser, setSessionUser, update, lastSync, toasts, activeWarehouseId, setActiveWarehouseId, recovered } = useStore();
   const [screen, setScreen] = useState<ScreenId>('dashboard');
   const [param, setParam] = useState<RouteParam | undefined>(undefined);
   const [locked, setLocked] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
   const [installEvt, setInstallEvt] = useState<Event | null>(null);
+  const [recoveryDismissed, setRecoveryDismissed] = useState(false);
   const lastActiveRef = useRef<number>(Date.now());
   const hiddenAtRef = useRef<number | null>(null);
 
@@ -258,6 +259,21 @@ function Shell() {
           <button className="icon-btn red" title="تسجيل الخروج" onClick={logout}><LogOut size={17} /></button>
         </header>
 
+        {recovered && !recoveryDismissed && (
+          <div className={`recovery-banner ${recovered.status === 'reset' ? 'is-reset' : 'is-repaired'}`} role="status">
+            <AlertCircle size={18} />
+            <span style={{ flex: 1 }}>
+              <b>{recovered.status === 'reset' ? 'أُعيدت تهيئة البيانات تلقائياً:' : 'أُصلحت البيانات تلقائياً:'}</b> {recovered.reason}
+              <span className="small" style={{ display: 'block', marginTop: 2 }}>
+                {recovered.status === 'reset'
+                  ? 'النسخة المحفوظة على هذا الجهاز كانت تالفة، فاستُخدمت بيانات سليمة. يمكنك تنزيل النسخة التالفة من الإعدادات ← النسخ الاحتياطي.'
+                  : 'حُفظت بقية البيانات كما هي. راجع الإعدادات ← النسخ الاحتياطي لفحص السلامة وتنزيل نسخة.'}
+              </span>
+            </span>
+            <button className="btn btn-ghost btn-sm" onClick={() => navigate('settings', { settingsTab: 'backup' })}>فتح النسخ الاحتياطي</button>
+            <button className="icon-btn" onClick={() => setRecoveryDismissed(true)} aria-label="إخفاء"><X size={15} /></button>
+          </div>
+        )}
         <main className="content" key={screen + JSON.stringify(param ?? {})}>{screenEl}</main>
       </div>
 

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Building2, Camera, Check, Download, FileSpreadsheet, Fingerprint, KeyRound, ListChecks,
+  AlertTriangle, Building2, Camera, Check, Download, FileSpreadsheet, Fingerprint, KeyRound, ListChecks,
   Lock, Pencil, Plus, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload, Users, Warehouse, X,
 } from 'lucide-react';
 import { useStore } from '../store';
 import {
-  accountBalance, activeWarehouses, can, deviceName, exportExcel, fileToCompressedDataUrl, fmtDate, fmtDateShort,
-  fmtNum, ROLE_NAMES, summaryRows, uid, warehouseName,
+  accountBalance, activeWarehouses, can, checkDBIntegrity, deviceName, exportExcel, fileToCompressedDataUrl, fmtDate,
+  fmtDateShort, fmtNum, integritySummary, ROLE_NAMES, summaryRows, uid, warehouseName,
 } from '../lib';
 import { Badge, ComboSelect, ConfirmDialog, EmptyState, Field, Modal, PageHeader } from '../ui';
 import { biometricEnroll, webAuthnSupported } from './Auth';
@@ -15,7 +15,7 @@ import type { DB, Party, RoleId, RouteParam, User } from '../types';
 type Tab = 'establishment' | 'parties' | 'branches' | 'users' | 'security' | 'audit' | 'backup';
 
 export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam }) {
-  const { db, update, toast, currentUser, replaceDB, resetDemo, lastSync } = useStore();
+  const { db, update, toast, currentUser, replaceDB, importBackup, recovered, resetDemo, lastSync } = useStore();
   const [tab, setTab] = useState<Tab>((routeParam?.settingsTab as Tab) || 'establishment');
   useEffect(() => { if (routeParam?.settingsTab) setTab(routeParam.settingsTab as Tab); }, [routeParam?.settingsTab]);
 
@@ -23,9 +23,12 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
   useEffect(() => { setEst({ ...db.settings }); }, [db.settings.establishmentName, db.settings.description, db.settings.logoDataUrl, db.settings.phone, db.settings.email, db.settings.address]);
   const logoInput = useRef<HTMLInputElement>(null);
 
+  const [health, setHealth] = useState<{ checkedAt: string; errors: string[]; warns: string[] } | null>(null);
+  const [importReport, setImportReport] = useState<{ ok: boolean; message: string; warnings?: string[]; mode?: string } | null>(null);
   const [auditQ, setAuditQ] = useState('');
   const [auditAction, setAuditAction] = useState('all');
   const importRef = useRef<HTMLInputElement>(null);
+  const replaceRef = useRef<HTMLInputElement>(null);
 
   // نموذج طرف
   const [partyModal, setPartyModal] = useState(false);
@@ -259,15 +262,37 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
     update(() => undefined, { action: 'نسخة احتياطية', entity: 'البيانات', details: 'تصدير JSON كامل' });
     toast('تم تنزيل النسخة الاحتياطية الكاملة (JSON)');
   };
-  const importBackup = async (f: File | undefined) => {
+  const runImport = async (f: File | undefined, mode: 'merge' | 'replace') => {
     if (!f) return;
     try {
       const text = await f.text();
-      const parsed = JSON.parse(text);
-      if (!parsed || !Array.isArray(parsed.users) || !Array.isArray(parsed.receipts) || !parsed.settings) throw new Error('bad');
-      replaceDB(parsed);
-      toast('تم استيراد النسخة الاحتياطية واستعادة البيانات بنجاح');
-    } catch { toast('ملف غير صالح — تأكد أنه نسخة احتياطية مُصدَّرة من النظام المتكامل', 'error'); }
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); } catch { toast('الملف ليس JSON صالحاً — تأكد أنه نسخة احتياطية مُصدَّرة من النظام المتكامل', 'error'); return; }
+      const res = importBackup(parsed, mode);
+      setImportReport({ ok: res.ok, message: res.message, warnings: res.warnings, mode: mode === 'merge' ? 'دمج آمن' : 'استبدال كامل' });
+      toast(res.ok ? (mode === 'merge' ? `تم دمج النسخة الاحتياطية — ${res.added.length ? res.added.join('، ') : 'لا بيانات جديدة'}` : 'تم استبدال البيانات بالنسخة الاحتياطية') : res.message, res.ok ? 'success' : 'error');
+      if (res.ok) setHealth(null);
+    } catch { toast('تعذّر قراءة الملف — تأكد أنه ملف نسخة احتياطية سليم', 'error'); }
+  };
+  const pickImport = (f: File | undefined, mode: 'merge' | 'replace') => {
+    if (!f) return;
+    if (mode === 'replace' && !window.confirm('سيتم استبدال جميع البيانات الحالية بالكامل بمحتوى الملف. هل صدّرت نسخة احتياطية أولاً؟ متابعة؟')) return;
+    void runImport(f, mode);
+  };
+  const runHealthCheck = () => {
+    const sum = integritySummary(checkDBIntegrity(db));
+    setHealth({ checkedAt: new Date().toISOString(), errors: sum.errors.map((i) => i.message), warns: sum.warns.map((i) => i.message) });
+    update(() => undefined, { action: 'فحص سلامة البيانات', entity: 'البيانات', details: `${sum.errors.length} خطأ / ${sum.warns.length} تنبيه` });
+    toast(sum.ok ? `الفحص سليم — ${sum.warns.length} تنبيه بسيط` : `تم رصد ${sum.errors.length} خطأ في البيانات`, sum.ok ? 'success' : 'error');
+  };
+  const downloadRecovered = () => {
+    if (!recovered?.brokenRaw) return;
+    const blob = new Blob([recovered.brokenRaw], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `بيانات-مستعادة-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click(); URL.revokeObjectURL(url);
+    toast('تم تنزيل نسخة من البيانات التالفة قبل الاستعادة');
   };
 
   const auditRows = db.audit.filter((a) => {
@@ -606,21 +631,69 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
       )}
 
       {tab === 'backup' && (
-        <div className="settings-grid anim-rise">
-          <div className="card">
-            <div className="card-title"><Download size={18} /> نسخة احتياطية كاملة (JSON)</div>
-            <p className="small muted mb-14">تصدير كل البيانات: المخازن، المحاسبة، المستخدمون، سجل الرقابة، الإعدادات والعملات — لاستعادتها على أي جهاز.</p>
-            <div className="flex gap-8" style={{ flexWrap: 'wrap' }}>
-              <button className="btn btn-primary" onClick={exportBackup}><Download size={16} /> تنزيل النسخة الاحتياطية</button>
-              <button className="btn btn-ghost" onClick={() => importRef.current?.click()}><Upload size={16} /> استيراد نسخة احتياطية</button>
-              <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={(e) => { void importBackup(e.target.files?.[0]); e.target.value = ''; }} />
+        <div className="anim-rise">
+          {recovered && (
+            <div className={`callout ${recovered.status === 'reset' ? 'callout-danger' : 'callout-warn'}`} style={{ alignItems: 'flex-start' }}>
+              <AlertTriangle size={18} />
+              <span style={{ flex: 1 }}>
+                <b>{recovered.status === 'reset' ? 'أُعيدت تهيئة البيانات تلقائياً عند التشغيل:' : 'أُصلحت البيانات تلقائياً عند التشغيل:'}</b> {recovered.reason}
+                <br /><span className="small">
+                  {recovered.status === 'reset'
+                    ? 'استُبدلت قاعدة البيانات المحلية ببيانات تجريبية سليمة لأن النسخة المخزنة كانت تالفة. يمكنك تنزيل النسخة التالفة للاطلاع عليها أو استيرادها بعد الإصلاح.'
+                    : 'أُصلحت الحقول الناقصة/التالفة تلقائياً مع الحفاظ على بقية البيانات. يُنصح بتنزيل نسخة احتياطية الآن.'}
+                </span>
+                {recovered.brokenRaw && <div className="mt-8"><button className="btn btn-ghost btn-sm" onClick={downloadRecovered}><Download size={14} /> تنزيل النسخة المسترجعة (قبل الإصلاح)</button></div>}
+              </span>
             </div>
-            <p className="small muted mt-14">حجم البيانات الحالية تقريباً: {fmtNum(Math.round(JSON.stringify(db).length / 1024))} كيلوبايت — آخر مزامنة: {new Date(lastSync).toLocaleTimeString('ar-EG')}</p>
-          </div>
-          <div className="card">
-            <div className="card-title"><RotateCcw size={18} /> إعادة تعيين البيانات التجريبية</div>
-            <p className="small muted mb-14">يستبدل جميع البيانات الحالية بالبيانات التجريبية الافتراضية (مفيدة للتدريب والعرض). صدّر نسختك الاحتياطية أولاً إن أردت الاحتفاظ بها.</p>
-            <button className="btn btn-danger" onClick={() => { if (window.confirm('سيتم مسح البيانات الحالية واستبدالها بالبيانات التجريبية. متابعة؟')) resetDemo(); }}><RotateCcw size={16} /> إعادة تعيين للبيانات التجريبية</button>
+          )}
+          <div className="settings-grid">
+            <div className="card">
+              <div className="card-title"><Download size={18} /> نسخة احتياطية كاملة (JSON)</div>
+              <p className="small muted mb-14">تصدير كل البيانات: المخازن، المحاسبة، المستخدمون، سجل الرقابة، الإعدادات والعملات — لاستعادتها على أي جهاز.</p>
+              <div className="flex gap-8" style={{ flexWrap: 'wrap' }}>
+                <button className="btn btn-primary" onClick={exportBackup}><Download size={16} /> تنزيل النسخة الاحتياطية</button>
+                <button className="btn btn-gold" onClick={() => importRef.current?.click()}><Upload size={16} /> استيراد بدمج آمن</button>
+                <button className="btn btn-ghost" onClick={() => replaceRef.current?.click()}><Upload size={16} /> استبدال كامل</button>
+                <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={(e) => { pickImport(e.target.files?.[0], 'merge'); e.target.value = ''; }} />
+                <input ref={replaceRef} type="file" accept="application/json,.json" hidden onChange={(e) => { pickImport(e.target.files?.[0], 'replace'); e.target.value = ''; }} />
+              </div>
+              {importReport && (
+                <div className={`callout ${importReport.ok ? 'callout-ok' : 'callout-danger'} mt-14`} style={{ alignItems: 'flex-start' }}>
+                  {importReport.ok ? <Check size={17} /> : <AlertTriangle size={17} />}
+                  <span style={{ flex: 1 }}>
+                    <b>{importReport.mode}:</b> {importReport.message}
+                    {importReport.warnings && importReport.warnings.length > 0 && (
+                      <span className="small" style={{ display: 'block', marginTop: 6 }}>تنبيهات الفحص: {importReport.warnings.join(' · ')}</span>
+                    )}
+                  </span>
+                  <button className="icon-btn" onClick={() => setImportReport(null)} aria-label="إخفاء"><X size={14} /></button>
+                </div>
+              )}
+              <p className="small muted mt-14">حجم البيانات الحالية تقريباً: {fmtNum(Math.round(JSON.stringify(db).length / 1024))} كيلوبايت — آخر مزامنة: {new Date(lastSync).toLocaleTimeString('ar-EG')}</p>
+              <p className="small muted mt-8">الدمج الآمن يضيف السجلات الجديدة فقط ويعتمد المعرّفات وعدم تكرار أرقام السندات، ولا يضيف مستخدمين من ملفات خارجية (تُضاف يدوياً بصلاحية المدير العام).</p>
+            </div>
+            <div className="list-manager">
+              <div className="card">
+                <div className="card-title"><ShieldCheck size={18} /> فحص سلامة البيانات</div>
+                <p className="small muted mb-14">يفحص اتساق قاعدة البيانات: توازن القيود، سلامة مراجع السندات، تكرار أرقام السندات، الحسابات المستخدمة، والكميات المنطقية.</p>
+                <button className="btn btn-primary" onClick={runHealthCheck}><ShieldCheck size={16} /> فحص الآن</button>
+                {health && (
+                  <div className={`callout ${health.errors.length ? 'callout-danger' : health.warns.length ? 'callout-warn' : 'callout-ok'} mt-14`} style={{ alignItems: 'flex-start' }}>
+                    <span style={{ flex: 1 }}>
+                      <b>{health.errors.length ? `${health.errors.length} خطأ بحاجة لمراجعة` : 'لا أخطاء بنيوية'}{health.warns.length ? ` · ${health.warns.length} تنبيه` : ''}</b>
+                      {health.errors.slice(0, 5).map((m, i) => <span key={`e${i}`} className="small" style={{ display: 'block', marginTop: 4 }}>• {m}</span>)}
+                      {health.warns.slice(0, 5).map((m, i) => <span key={`w${i}`} className="small muted" style={{ display: 'block', marginTop: 4 }}>• {m}</span>)}
+                      <span className="small muted" style={{ display: 'block', marginTop: 6 }}>تم الفحص: {new Date(health.checkedAt).toLocaleString('ar-EG')}</span>
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="card">
+                <div className="card-title"><RotateCcw size={18} /> إعادة تعيين البيانات التجريبية</div>
+                <p className="small muted mb-14">يستبدل جميع البيانات الحالية بالبيانات التجريبية الافتراضية (مفيدة للتدريب والعرض). صدّر نسختك الاحتياطية أولاً إن أردت الاحتفاظ بها.</p>
+                <button className="btn btn-danger" onClick={() => { if (window.confirm('سيتم مسح البيانات الحالية واستبدالها بالبيانات التجريبية. متابعة؟')) resetDemo(); }}><RotateCcw size={16} /> إعادة تعيين للبيانات التجريبية</button>
+              </div>
+            </div>
           </div>
         </div>
       )}
