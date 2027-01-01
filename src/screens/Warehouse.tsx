@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle, Boxes, Calculator, CircleCheck, Clock3, Download, FileSpreadsheet, Link2,
-  Package, PackageCheck, Pencil, Plus, Printer, ReceiptText, Scale, Search, Send, Sparkles,
+  Lock, Package, PackageCheck, Pencil, Plus, Printer, ReceiptText, Scale, Search, Send, Sparkles,
   Trash2, Truck, X,
 } from 'lucide-react';
 import { useStore } from '../store';
 import {
-  allocations, availableFor, can, exportExcel, fmtDateShort, fmtKg, fmtNum, keyOf, linkedRemaining,
-  money, partyName, printSheet, receiptStatus, sortByDateDesc, summaryRows, toBase, todayISO, uid,
+  activeWarehouses, allocations, availableFor, can, exportExcel, fmtDateShort, fmtKg, fmtNum, isLocked,
+  keyOf, linkedRemaining, mainWarehouseIdOf, money, partyName, printSheet, receiptStatus, sortByDateDesc,
+  summaryRows, toBase, todayISO, uid, warehouseName,
 } from '../lib';
 import { Badge, ComboSelect, ConfirmDialog, EmptyState, Field, Modal, PageHeader, PartySelect, ProgressBar, SearchBox } from '../ui';
 import type { DB, Issuance, PackagingVoucher, Receipt, RouteParam } from '../types';
@@ -16,7 +17,7 @@ import type { DB, Issuance, PackagingVoucher, Receipt, RouteParam } from '../typ
 function nextJournalRef(draft: DB) { draft.counters.journal += 1; return `JV-${draft.counters.journal}`; }
 
 export function postReceipt(draft: DB, r: Receipt): string | undefined {
-  if (r.unitPrice <= 0 || r.postedJournalId) return r.postedJournalId;
+  if (r.unitPrice <= 0 || r.postedJournalId || isLocked(draft, r.date)) return r.postedJournalId;
   const party = draft.parties.find((p) => p.id === r.supplierId);
   if (!party) return undefined;
   const amount = Math.round(toBase(draft, r.qty * r.unitPrice, r.currency, r.date));
@@ -36,7 +37,7 @@ export function postReceipt(draft: DB, r: Receipt): string | undefined {
 }
 
 export function postIssuance(draft: DB, x: Issuance): string | undefined {
-  if (x.unitPrice <= 0 || x.postedJournalId) return x.postedJournalId;
+  if (x.unitPrice <= 0 || x.postedJournalId || isLocked(draft, x.date)) return x.postedJournalId;
   const party = draft.parties.find((p) => p.id === x.partyId);
   if (!party) return undefined;
   const amount = Math.round(toBase(draft, x.qty * x.unitPrice, x.currency, x.date));
@@ -66,6 +67,18 @@ function StatusPill({ status }: { status: 'none' | 'partial' | 'full' }) {
   return <Badge tone="red">❌ لم يُغلَّف</Badge>;
 }
 
+export function WarehouseSelect({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  const { db } = useStore();
+  return (
+    <select className="inp" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      <option value="">اختر المخزن…</option>
+      {activeWarehouses(db).map((w) => (
+        <option key={w.id} value={w.id}>{w.name} — {db.branches.find((b) => b.id === w.branchId)?.name ?? ''}</option>
+      ))}
+    </select>
+  );
+}
+
 function useHighlight(param?: RouteParam) {
   useEffect(() => {
     if (param?.highlightId) {
@@ -85,7 +98,7 @@ const currencyOptions = (db: DB) => Array.from(new Set(db.rates.map((r) => r.cod
    الاستلام
 ============================================================ */
 export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
-  const { db, update, toast, currentUser } = useStore();
+  const { db, update, toast, currentUser, activeWarehouseId } = useStore();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
@@ -102,16 +115,17 @@ export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
 
   const rows = useMemo(() => {
     let list = sortByDateDesc(db.receipts);
+    if (activeWarehouseId && activeWarehouseId !== 'all') list = list.filter((r) => r.warehouseId === activeWarehouseId);
     if (statusFilter !== 'all') list = list.filter((r) => receiptStatus(db, r, packedByReceipt) === statusFilter || (statusFilter === 'unpriced' && r.unitPrice <= 0));
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((r) => [r.voucherNo, r.item, r.size, r.packaging, partyName(db, r.supplierId), keyOf(r.item, r.size, r.packaging)].join(' ').toLowerCase().includes(q));
     }
     return list;
-  }, [db, search, statusFilter, packedByReceipt]);
+  }, [db, search, statusFilter, packedByReceipt, activeWarehouseId]);
 
   // نموذج
-  const emptyForm = (): Partial<Receipt> => ({ date: todayISO(), supplierId: '', item: '', size: '', packaging: '', qty: 0, unitPrice: 0, currency: 'YER', notes: '', overrideQty: false });
+  const emptyForm = (): Partial<Receipt> => ({ date: todayISO(), warehouseId: activeWarehouseId !== 'all' ? activeWarehouseId : mainWarehouseIdOf(db), supplierId: '', item: '', size: '', packaging: '', qty: 0, unitPrice: 0, currency: 'YER', notes: '', overrideQty: false });
   const [form, setForm] = useState<Partial<Receipt>>(emptyForm());
   const openCreate = () => { setEditing(null); setForm(emptyForm()); setModalOpen(true); };
   const openEdit = (r: Receipt) => { setEditing(r); setForm({ ...r }); setModalOpen(true); };
@@ -124,6 +138,8 @@ export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
     if (!form.supplierId || !form.item?.trim() || !form.size?.trim() || !form.packaging?.trim()) { toast('يرجى تعبئة المورد والصنف والحجم والعبوة', 'error'); return; }
     if (!(Number(form.qty) > 0)) { toast('الكمية يجب أن تكون أكبر من صفر', 'error'); return; }
     if (qtyBelowPacked && !form.overrideQty) { toast('الكمية أقل من المغلف فعلياً — فعّل التجاوز بصلاحية المدير أو صحّح الكمية', 'error'); return; }
+    if (!form.warehouseId) { toast('اختر مخزن الاستلام', 'error'); return; }
+    if (isLocked(db, form.date ?? todayISO()) || (editing && isLocked(db, editing.date))) { toast('الفترة المحاسبية لهذا السند مقفلة — لا يمكن الإنشاء أو التعديل. اطلب فتح الفترة من شاشة إقفال الفترات إن لزم.', 'error'); return; }
     update((draft) => {
       draft.__currentUserId = currentUser?.id ?? '';
       ensureListValue(draft, 'items', form.item!); ensureListValue(draft, 'sizes', form.size!); ensureListValue(draft, 'packagings', form.packaging!);
@@ -141,7 +157,7 @@ export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
       } else {
         draft.counters.receipt += 1;
         r = {
-          id: uid('r'), voucherNo: `RST-${draft.counters.receipt}`, date: form.date ?? todayISO(),
+          id: uid('r'), voucherNo: `RST-${draft.counters.receipt}`, warehouseId: form.warehouseId!, date: form.date ?? todayISO(),
           supplierId: form.supplierId!, item: form.item!.trim(), size: form.size!.trim(), packaging: form.packaging!.trim(),
           qty: Number(form.qty), unitPrice: Number(form.unitPrice ?? 0), currency: form.currency ?? 'YER',
           notes: form.notes ?? '', createdBy: currentUser?.id ?? '', overrideQty: !!form.overrideQty,
@@ -167,6 +183,7 @@ export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
 
   const doDelete = () => {
     if (!toDelete) return;
+    if (isLocked(db, toDelete.date)) { toast('لا يمكن حذف سند في فترة محاسبية مقفلة', 'error'); return; }
     update((draft) => {
       const target = draft.receipts.find((x) => x.id === toDelete.id);
       if (target?.postedJournalId) draft.journals = draft.journals.filter((j) => j.id !== target.postedJournalId);
@@ -203,7 +220,7 @@ export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
       ) : (
         <div className="table-wrap">
           <table className="data">
-            <thead><tr><th>رقم السند</th><th>التاريخ</th><th>المورد</th><th>الصنف / الحجم / العبوة</th><th>المفتاح التلقائي</th><th>الكمية</th><th>المُغلَّف منه</th><th>حالة التغليف</th><th>التسعير</th><th>إجراءات</th></tr></thead>
+            <thead><tr><th>رقم السند</th><th>التاريخ</th><th>المخزن</th><th>المورد</th><th>الصنف / الحجم / العبوة</th><th>المفتاح التلقائي</th><th>الكمية</th><th>المُغلَّف منه</th><th>حالة التغليف</th><th>التسعير</th><th>إجراءات</th></tr></thead>
             <tbody>
               {rows.map((r) => {
                 const packed = packedByReceipt.get(r.id) ?? 0;
@@ -213,6 +230,7 @@ export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
                   <tr key={r.id} id={`row-${r.id}`} className={routeParam?.highlightId === r.id ? 'highlighted' : ''}>
                     <td><span className="doc-ref">{r.voucherNo}</span></td>
                     <td>{fmtDateShort(r.date)}</td>
+                    <td className="small">{warehouseName(db, r.warehouseId)}</td>
                     <td>{partyName(db, r.supplierId)}</td>
                     <td><b>{r.item}</b> — {r.size} <span className="muted">({r.packaging})</span></td>
                     <td><span className="key-cell">{keyOf(r.item, r.size, r.packaging)}</span></td>
@@ -251,8 +269,12 @@ export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
         {editing?.postedJournalId && (
           <div className="callout callout-warn"><AlertTriangle size={17} /><span>هذا السند مُرحَّل محاسبياً. عند تغيير الكمية أو السعر سيُعاد إنشاء قيد المشتريات تلقائياً بالقيمة الجديدة.</span></div>
         )}
+        {isLocked(db, form.date ?? '') && (
+          <div className="callout callout-danger"><Lock size={17} /><span>الفترة المحاسبية لهذا التاريخ <b>مقفلة</b> — الحفظ معطّل حتى فتح الفترة من شاشة «إقفال الفترات» بصلاحية المدير العام.</span></div>
+        )}
         <div className="form-grid">
           <Field label="التاريخ"><input type="date" className="inp" value={form.date ?? todayISO()} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
+          <Field label="مخزن الاستلام"><WarehouseSelect value={form.warehouseId ?? ''} disabled={!!currentUser?.warehouseId} onChange={(v) => setForm({ ...form, warehouseId: v })} /></Field>
           <Field label="المورد"><PartySelect kinds={['supplier', 'both']} value={form.supplierId ?? ''} onChange={(id) => setForm({ ...form, supplierId: id })} placeholder="اختر المورد…" /></Field>
           <Field label="الصنف"><ComboSelect value={form.item ?? ''} onChange={(v) => setForm({ ...form, item: v })} options={db.lists.items} placeholder="مثال: تبانة FT" /></Field>
           <Field label="الحجم"><ComboSelect value={form.size ?? ''} onChange={(v) => setForm({ ...form, size: v })} options={db.lists.sizes} placeholder="مثال: 4_6" /></Field>
@@ -295,7 +317,7 @@ export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
    التغليف والمطابقة
 ============================================================ */
 export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
-  const { db, update, toast, currentUser } = useStore();
+  const { db, update, toast, currentUser, activeWarehouseId } = useStore();
   const [search, setSearch] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<PackagingVoucher | null>(null);
@@ -310,6 +332,7 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
 
   const rows = useMemo(() => {
     let list = sortByDateDesc(db.packagings);
+    if (activeWarehouseId && activeWarehouseId !== 'all') list = list.filter((pk) => pk.warehouseId === activeWarehouseId);
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((p) => {
@@ -318,13 +341,13 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
       });
     }
     return list;
-  }, [db, search]);
+  }, [db, search, activeWarehouseId]);
 
-  interface PForm { date: string; receiptIds: string[]; item: string; size: string; packaging: string; qty: number; notes: string; overrideQty: boolean }
-  const emptyForm = (): PForm => ({ date: todayISO(), receiptIds: [], item: '', size: '', packaging: '', qty: 0, notes: '', overrideQty: false });
+  interface PForm { date: string; warehouseId: string; receiptIds: string[]; item: string; size: string; packaging: string; qty: number; notes: string; overrideQty: boolean }
+  const emptyForm = (): PForm => ({ date: todayISO(), warehouseId: activeWarehouseId !== 'all' ? activeWarehouseId : mainWarehouseIdOf(db), receiptIds: [], item: '', size: '', packaging: '', qty: 0, notes: '', overrideQty: false });
   const [form, setForm] = useState<PForm>(emptyForm());
   const openCreate = () => { setEditing(null); setForm(emptyForm()); setModalOpen(true); };
-  const openEdit = (p: PackagingVoucher) => { setEditing(p); setForm({ date: p.date, receiptIds: [...p.receiptIds], item: p.item, size: p.size, packaging: p.packaging, qty: p.qty, notes: p.notes, overrideQty: p.overrideQty }); setModalOpen(true); };
+  const openEdit = (p: PackagingVoucher) => { setEditing(p); setForm({ date: p.date, warehouseId: p.warehouseId, receiptIds: [...p.receiptIds], item: p.item, size: p.size, packaging: p.packaging, qty: p.qty, notes: p.notes, overrideQty: p.overrideQty }); setModalOpen(true); };
 
   const remainingForLinks = linkedRemaining(db, form.receiptIds, editing?.id);
   const linkedReceived = form.receiptIds.reduce((s, id) => s + (db.receipts.find((r) => r.id === id)?.qty ?? 0), 0);
@@ -332,15 +355,15 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
   const surplus = diff > 0.001;
   const mismatched = form.receiptIds.filter((id) => {
     const r = db.receipts.find((x) => x.id === id);
-    return r && (r.item !== form.item || r.size !== form.size || r.packaging !== form.packaging);
+    return r && (r.warehouseId !== form.warehouseId || r.item !== form.item || r.size !== form.size || r.packaging !== form.packaging);
   });
-  const canSave = form.receiptIds.length > 0 && Number(form.qty) > 0 && form.item.trim() && form.size.trim() && form.packaging.trim() && mismatched.length === 0 && (!surplus || (canOverride && form.overrideQty));
+  const canSave = !!form.warehouseId && form.receiptIds.length > 0 && Number(form.qty) > 0 && form.item.trim() && form.size.trim() && form.packaging.trim() && mismatched.length === 0 && (!surplus || (canOverride && form.overrideQty)) && !isLocked(db, form.date);
 
   const autoLink = () => {
     if (!form.item || !form.size || !form.packaging) { toast('اختر الصنف والحجم والعبوة أولاً لاستخدام الربط التلقائي', 'error'); return; }
     const target = Number(form.qty) || 0;
     const candidates = db.receipts
-      .filter((r) => keyOf(r.item, r.size, r.packaging) === keyOf(form.item, form.size, form.packaging))
+      .filter((r) => r.warehouseId === form.warehouseId && keyOf(r.item, r.size, r.packaging) === keyOf(form.item, form.size, form.packaging))
       .filter((r) => {
         const remain = editing ? linkedRemaining(db, [r.id], editing.id) : r.qty - (packedByReceipt.get(r.id) ?? 0);
         return remain > 0.001;
@@ -361,7 +384,8 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
   };
 
   const save = () => {
-    if (!canSave) { toast('تحقق من الربط والكمية والمطابقة قبل الحفظ', 'error'); return; }
+    if (!canSave) { toast(isLocked(db, form.date) ? 'الفترة المحاسبية مقفلة لهذا التاريخ — لا يمكن الحفظ' : 'تحقق من المخزن والربط والكمية والمطابقة قبل الحفظ', 'error'); return; }
+    if (editing && isLocked(db, editing.date)) { toast('لا يمكن تعديل سند في فترة مقفلة', 'error'); return; }
     update((draft) => {
       ensureListValue(draft, 'items', form.item); ensureListValue(draft, 'sizes', form.size); ensureListValue(draft, 'packagings', form.packaging);
       if (editing) {
@@ -369,7 +393,7 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
       } else {
         draft.counters.packaging += 1;
         draft.packagings.push({
-          id: uid('pk'), voucherNo: `PKG-${draft.counters.packaging}`, date: form.date,
+          id: uid('pk'), voucherNo: `PKG-${draft.counters.packaging}`, warehouseId: form.warehouseId, date: form.date,
           receiptIds: form.receiptIds, item: form.item.trim(), size: form.size.trim(), packaging: form.packaging.trim(),
           qty: Number(form.qty), notes: form.notes, createdBy: currentUser?.id ?? '', overrideQty: form.overrideQty,
         });
@@ -381,6 +405,7 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
 
   const doDelete = () => {
     if (!toDelete) return;
+    if (isLocked(db, toDelete.date)) { toast('لا يمكن حذف سند في فترة محاسبية مقفلة', 'error'); return; }
     update((draft) => { draft.packagings = draft.packagings.filter((p) => p.id !== toDelete.id); }, { action: 'حذف', entity: 'سند تغليف', entityId: toDelete.id, details: toDelete.voucherNo });
     toast('تم حذف سند التغليف وتحديث أرصدة الاستلام');
     setToDelete(null);
@@ -401,7 +426,7 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, db, editing]);
 
-  const receiptOptions = sortByDateDesc(db.receipts);
+  const receiptOptions = sortByDateDesc(db.receipts.filter((r) => !form.warehouseId || r.warehouseId === form.warehouseId));
 
   return (
     <div className="page-enter">
@@ -423,7 +448,7 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
       ) : (
         <div className="table-wrap">
           <table className="data">
-            <thead><tr><th>رقم السند</th><th>التاريخ</th><th>سندات الاستلام المرتبطة</th><th>الصنف / الحجم / العبوة</th><th>المفتاح</th><th>الكمية المُغلَّفة</th><th>المطابقة</th><th>الملاحظات</th><th>إجراءات</th></tr></thead>
+            <thead><tr><th>رقم السند</th><th>التاريخ</th><th>المخزن</th><th>سندات الاستلام المرتبطة</th><th>الصنف / الحجم / العبوة</th><th>المفتاح</th><th>الكمية المُغلَّفة</th><th>المطابقة</th><th>الملاحظات</th><th>إجراءات</th></tr></thead>
             <tbody>
               {rows.map((p) => {
                 const sur = surplusByPackaging.get(p.id) ?? 0;
@@ -431,6 +456,7 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
                   <tr key={p.id} id={`row-${p.id}`} className={routeParam?.highlightId === p.id ? 'highlighted' : ''}>
                     <td><span className="doc-ref">{p.voucherNo}</span></td>
                     <td>{fmtDateShort(p.date)}</td>
+                    <td className="small">{warehouseName(db, p.warehouseId)}</td>
                     <td>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                         {p.receiptIds.map((id) => <Badge key={id} tone="blue">{db.receipts.find((r) => r.id === id)?.voucherNo ?? '—'}</Badge>)}
@@ -457,8 +483,10 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
       )}
 
       <Modal open={modalOpen} title={editing ? `تعديل سند تغليف ${editing.voucherNo}` : 'سند تغليف جديد'} subtitle="ربط متعدد (حتى 5) + مطابقة فورية مع رصيد كل سند مرتبط" onClose={() => setModalOpen(false)} wide>
+        {isLocked(db, form.date) && <div className="callout callout-danger"><Lock size={17} /><span>الفترة المحاسبية لهذا التاريخ <b>مقفلة</b> — الحفظ معطّل.</span></div>}
         <div className="form-grid">
           <Field label="تاريخ التغليف"><input type="date" className="inp" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
+          <Field label="مخزن التغليف"><WarehouseSelect value={form.warehouseId} disabled={!!currentUser?.warehouseId} onChange={(v) => setForm({ ...form, warehouseId: v, receiptIds: [] })} /></Field>
           <Field label="الصنف"><ComboSelect value={form.item} onChange={(v) => setForm({ ...form, item: v })} options={db.lists.items} /></Field>
           <Field label="الحجم"><ComboSelect value={form.size} onChange={(v) => setForm({ ...form, size: v })} options={db.lists.sizes} /></Field>
           <Field label="العبوة"><ComboSelect value={form.packaging} onChange={(v) => setForm({ ...form, packaging: v })} options={db.lists.packagings} /></Field>
@@ -547,7 +575,7 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
    الصرف
 ============================================================ */
 export function IssuanceScreen({ routeParam }: { routeParam?: RouteParam }) {
-  const { db, update, toast, currentUser } = useStore();
+  const { db, update, toast, currentUser, activeWarehouseId } = useStore();
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [modalOpen, setModalOpen] = useState(false);
@@ -564,27 +592,29 @@ export function IssuanceScreen({ routeParam }: { routeParam?: RouteParam }) {
 
   const rows = useMemo(() => {
     let list = sortByDateDesc(db.issuances);
+    if (activeWarehouseId && activeWarehouseId !== 'all') list = list.filter((i) => i.warehouseId === activeWarehouseId);
     if (sourceFilter !== 'all') list = list.filter((i) => i.source === sourceFilter);
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((i) => [i.voucherNo, i.item, i.size, i.packaging, i.destination, i.containerNo, partyName(db, i.partyId), keyOf(i.item, i.size, i.packaging)].join(' ').toLowerCase().includes(q));
     }
     return list;
-  }, [db, search, sourceFilter]);
+  }, [db, search, sourceFilter, activeWarehouseId]);
 
-  const emptyForm = (): Partial<Issuance> => ({ date: todayISO(), partyId: '', destination: 'سوق محلي', source: 'المغلف', item: '', size: '', packaging: '', qty: 0, unitPrice: 0, currency: 'YER', containerNo: '', notes: '', overrideQty: false });
+  const emptyForm = (): Partial<Issuance> => ({ date: todayISO(), warehouseId: activeWarehouseId !== 'all' ? activeWarehouseId : mainWarehouseIdOf(db), partyId: '', destination: 'سوق محلي', source: 'المغلف', item: '', size: '', packaging: '', qty: 0, unitPrice: 0, currency: 'YER', containerNo: '', notes: '', overrideQty: false });
   const [form, setForm] = useState<Partial<Issuance>>(emptyForm());
   const openCreate = () => { setEditing(null); setForm(emptyForm()); setModalOpen(true); };
   const openEdit = (x: Issuance) => { setEditing(x); setForm({ ...x }); setModalOpen(true); };
 
-  const avail = form.item && form.size && form.packaging
-    ? availableFor(db, form.item, form.size, form.packaging, form.source ?? 'المغلف') + (editing && keyOf(editing.item, editing.size, editing.packaging) === keyOf(form.item, form.size, form.packaging) && editing.source === form.source ? editing.qty : 0)
+  const avail = form.item && form.size && form.packaging && form.warehouseId
+    ? availableFor(db, form.item, form.size, form.packaging, form.source ?? 'المغلف', form.warehouseId) + (editing && editing.warehouseId === form.warehouseId && keyOf(editing.item, editing.size, editing.packaging) === keyOf(form.item, form.size, form.packaging) && editing.source === form.source ? editing.qty : 0)
     : 0;
   const exceeds = Number(form.qty || 0) > avail + 0.001 && Number(form.qty || 0) > 0;
-  const canSave = form.partyId && form.item?.trim() && form.size?.trim() && form.packaging?.trim() && Number(form.qty) > 0 && (!exceeds || (canOverride && form.overrideQty));
+  const canSave = !!form.warehouseId && form.partyId && form.item?.trim() && form.size?.trim() && form.packaging?.trim() && Number(form.qty) > 0 && (!exceeds || (canOverride && form.overrideQty)) && !isLocked(db, form.date ?? '');
 
   const save = () => {
-    if (!canSave) { toast(exceeds ? 'الكمية تتجاوز الرصيد المتاح — فعّل تجاوز المدير أو صحّح الكمية' : 'أكمل الحقول المطلوبة', 'error'); return; }
+    if (!canSave) { toast(isLocked(db, form.date ?? '') ? 'الفترة المحاسبية مقفلة لهذا التاريخ — لا يمكن الحفظ' : exceeds ? 'الكمية تتجاوز الرصيد المتاح — فعّل تجاوز المدير أو صحّح الكمية' : 'أكمل الحقول المطلوبة', 'error'); return; }
+    if (editing && isLocked(db, editing.date)) { toast('لا يمكن تعديل سند في فترة مقفلة', 'error'); return; }
     update((draft) => {
       draft.__currentUserId = currentUser?.id ?? '';
       ensureListValue(draft, 'items', form.item!); ensureListValue(draft, 'sizes', form.size!); ensureListValue(draft, 'packagings', form.packaging!);
@@ -598,7 +628,7 @@ export function IssuanceScreen({ routeParam }: { routeParam?: RouteParam }) {
       } else {
         draft.counters.issuance += 1;
         x = {
-          id: uid('i'), voucherNo: `ISS-${draft.counters.issuance}`, date: form.date ?? todayISO(), partyId: form.partyId!,
+          id: uid('i'), voucherNo: `ISS-${draft.counters.issuance}`, warehouseId: form.warehouseId!, date: form.date ?? todayISO(), partyId: form.partyId!,
           destination: form.destination ?? 'سوق محلي', source: form.source ?? 'المغلف', item: form.item!.trim(), size: form.size!.trim(), packaging: form.packaging!.trim(),
           qty: Number(form.qty), unitPrice: Number(form.unitPrice ?? 0), currency: form.currency ?? 'YER', containerNo: form.containerNo ?? '',
           notes: form.notes ?? '', createdBy: currentUser?.id ?? '', overrideQty: !!form.overrideQty,
@@ -623,6 +653,7 @@ export function IssuanceScreen({ routeParam }: { routeParam?: RouteParam }) {
 
   const doDelete = () => {
     if (!toDelete) return;
+    if (isLocked(db, toDelete.date)) { toast('لا يمكن حذف سند في فترة محاسبية مقفلة', 'error'); return; }
     update((draft) => {
       const t = draft.issuances.find((x) => x.id === toDelete.id);
       if (t?.postedJournalId) draft.journals = draft.journals.filter((j) => j.id !== t.postedJournalId);
@@ -655,12 +686,13 @@ export function IssuanceScreen({ routeParam }: { routeParam?: RouteParam }) {
       ) : (
         <div className="table-wrap">
           <table className="data">
-            <thead><tr><th>رقم السند</th><th>التاريخ</th><th>الجهة / الوجهة</th><th>المصدر</th><th>الصنف / الحجم / العبوة</th><th>المفتاح</th><th>الكمية</th><th>السعر</th><th>الحاوية</th><th>إجراءات</th></tr></thead>
+            <thead><tr><th>رقم السند</th><th>التاريخ</th><th>المخزن</th><th>الجهة / الوجهة</th><th>المصدر</th><th>الصنف / الحجم / العبوة</th><th>المفتاح</th><th>الكمية</th><th>السعر</th><th>الحاوية</th><th>إجراءات</th></tr></thead>
             <tbody>
               {rows.map((x) => (
                 <tr key={x.id} id={`row-${x.id}`} className={routeParam?.highlightId === x.id ? 'highlighted' : ''}>
                   <td><span className="doc-ref">{x.voucherNo}</span></td>
                   <td>{fmtDateShort(x.date)}</td>
+                  <td className="small">{warehouseName(db, x.warehouseId)}</td>
                   <td><b>{partyName(db, x.partyId)}</b><span className="small muted" style={{ display: 'block' }}>{x.destination}</span></td>
                   <td><Badge tone={x.source === 'المغلف' ? 'teal' : 'amber'}>{x.source === 'المغلف' ? '📦 المغلف' : '🐟 الطازج'}</Badge>{x.overrideQty && <span className="small muted" style={{ display: 'block' }}>تجاوز مدير</span>}</td>
                   <td><b>{x.item}</b> — {x.size} <span className="muted">({x.packaging})</span></td>
@@ -689,6 +721,7 @@ export function IssuanceScreen({ routeParam }: { routeParam?: RouteParam }) {
 
       <Modal open={modalOpen} title={editing ? `تعديل سند صرف ${editing.voucherNo}` : 'سند صرف جديد'} subtitle="يظهر الرصيد المتاح فوراً ويُمنع الصرف بما يتجاوزه إلا بصلاحية المدير" onClose={() => setModalOpen(false)} wide>
         {editing?.postedJournalId && <div className="callout callout-warn"><AlertTriangle size={17} /><span>هذا السند مُرحَّل محاسبياً — تغيير الكمية/السعر/العميل سيعيد إنشاء قيد المبيعات تلقائياً.</span></div>}
+        {isLocked(db, form.date ?? '') && <div className="callout callout-danger"><Lock size={17} /><span>الفترة المحاسبية لهذا التاريخ <b>مقفلة</b> — الحفظ معطّل.</span></div>}
         <div className="form-grid">
           <Field label="التاريخ"><input type="date" className="inp" value={form.date ?? todayISO()} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
           <Field label="الجهة (عميل / تصدير / سوق محلي)"><PartySelect kinds={['customer', 'both']} value={form.partyId ?? ''} onChange={(id) => setForm({ ...form, partyId: id })} placeholder="اختر العميل…" /></Field>
@@ -698,6 +731,7 @@ export function IssuanceScreen({ routeParam }: { routeParam?: RouteParam }) {
               {db.lists.sources.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </Field>
+          <Field label="مخزن الصرف"><WarehouseSelect value={form.warehouseId ?? ''} disabled={!!currentUser?.warehouseId} onChange={(v) => setForm({ ...form, warehouseId: v })} /></Field>
           <Field label="الصنف"><ComboSelect value={form.item ?? ''} onChange={(v) => setForm({ ...form, item: v })} options={db.lists.items} /></Field>
           <Field label="الحجم"><ComboSelect value={form.size ?? ''} onChange={(v) => setForm({ ...form, size: v })} options={db.lists.sizes} /></Field>
           <Field label="العبوة"><ComboSelect value={form.packaging ?? ''} onChange={(v) => setForm({ ...form, packaging: v })} options={db.lists.packagings} /></Field>
@@ -752,7 +786,7 @@ function InfoIcon() {
    الخلاصة والأرصدة
 ============================================================ */
 export function SummaryScreen({ routeParam }: { routeParam?: RouteParam }) {
-  const { db } = useStore();
+  const { db, activeWarehouseId } = useStore();
   const [search, setSearch] = useState(routeParam?.search ?? '');
   const [itemFilter, setItemFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'total' | 'ready' | 'raw' | 'received'>('total');
@@ -762,14 +796,15 @@ export function SummaryScreen({ routeParam }: { routeParam?: RouteParam }) {
   const allRows = useMemo(() => summaryRows(db), [db]);
   const rows = useMemo(() => {
     let list = [...allRows];
+    if (activeWarehouseId && activeWarehouseId !== 'all') list = list.filter((r) => r.warehouseId === activeWarehouseId);
     if (itemFilter !== 'all') list = list.filter((r) => r.item === itemFilter);
     if (search.trim()) {
       const q = search.trim().toLowerCase();
-      list = list.filter((r) => `${r.key} ${r.item} ${r.size} ${r.packaging}`.toLowerCase().includes(q));
+      list = list.filter((r) => `${r.key} ${r.item} ${r.size} ${r.packaging} ${r.warehouseName} ${r.branchName}`.toLowerCase().includes(q));
     }
     const key = { total: 'totalRemaining', ready: 'remainingPacked', raw: 'raw', received: 'received' }[sortBy] as 'totalRemaining';
     return list.sort((a, b) => (b[key] as number) - (a[key] as number));
-  }, [allRows, search, itemFilter, sortBy]);
+  }, [allRows, search, itemFilter, sortBy, activeWarehouseId]);
 
   const totals = rows.reduce((t, r) => ({
     received: t.received + r.received, packed: t.packed + r.packed,
@@ -778,14 +813,14 @@ export function SummaryScreen({ routeParam }: { routeParam?: RouteParam }) {
   }), { received: 0, packed: 0, issuedPacked: 0, issuedFresh: 0, remainingPacked: 0, raw: 0, totalRemaining: 0 });
 
   const doExcel = () => {
-    exportExcel('خلاصة الأرصدة', ['الصنف', 'الحجم', 'العبوة', 'المفتاح', 'إجمالي المستلم', 'إجمالي المغلف', 'المصروف (مغلف)', 'المتبقي المغلف (جاهز)', 'المصروف (طازج)', 'المخزون الخام', 'إجمالي المتبقي'],
-      rows.map((r) => [r.item, r.size, r.packaging, r.key, r.received, r.packed, r.issuedPacked, Math.round(r.remainingPacked * 10) / 10, r.issuedFresh, Math.round(r.raw * 10) / 10, Math.round(r.totalRemaining * 10) / 10]));
+    exportExcel('خلاصة الأرصدة', ['الفرع', 'المخزن', 'الصنف', 'الحجم', 'العبوة', 'المفتاح', 'إجمالي المستلم', 'إجمالي المغلف', 'المصروف (مغلف)', 'المتبقي المغلف (جاهز)', 'المصروف (طازج)', 'المخزون الخام', 'إجمالي المتبقي'],
+      rows.map((r) => [r.branchName, r.warehouseName, r.item, r.size, r.packaging, r.key, r.received, r.packed, r.issuedPacked, Math.round(r.remainingPacked * 10) / 10, r.issuedFresh, Math.round(r.raw * 10) / 10, Math.round(r.totalRemaining * 10) / 10]));
   };
   const doPrint = () => {
     printSheet('خلاصة الأرصدة والمخزون', `${db.settings.establishmentName} — النظام المتكامل (عمار بافضل)`,
-      ['الصنف', 'الحجم', 'العبوة', 'المستلم', 'المغلف', 'المتبقي المغلف', 'المخزون الخام', 'الإجمالي المتبقي'],
-      rows.map((r) => [r.item, r.size, r.packaging, fmtKg(r.received), fmtKg(r.packed), fmtKg(r.remainingPacked), fmtKg(r.raw), fmtKg(r.totalRemaining)]),
-      ['', '', 'الإجمالي', fmtKg(totals.received), fmtKg(totals.packed), fmtKg(totals.remainingPacked), fmtKg(totals.raw), fmtKg(totals.totalRemaining)]);
+      ['المخزن', 'الصنف', 'الحجم', 'العبوة', 'المستلم', 'المغلف', 'المتبقي المغلف', 'المخزون الخام', 'الإجمالي المتبقي'],
+      rows.map((r) => [r.warehouseName, r.item, r.size, r.packaging, fmtKg(r.received), fmtKg(r.packed), fmtKg(r.remainingPacked), fmtKg(r.raw), fmtKg(r.totalRemaining)]),
+      ['', '', '', 'الإجمالي', fmtKg(totals.received), fmtKg(totals.packed), fmtKg(totals.remainingPacked), fmtKg(totals.raw), fmtKg(totals.totalRemaining)]);
   };
 
   return (
@@ -830,10 +865,11 @@ export function SummaryScreen({ routeParam }: { routeParam?: RouteParam }) {
       ) : (
         <div className="table-wrap">
           <table className="data">
-            <thead><tr><th>الصنف</th><th>الحجم</th><th>العبوة</th><th>المفتاح</th><th>المستلم</th><th>المُغلَّف</th><th>المصروف (مغلف)</th><th>المتبقي المغلف (جاهز)</th><th>المصروف (طازج)</th><th>المخزون الخام</th><th>الإجمالي المتبقي</th></tr></thead>
+            <thead><tr><th>المخزن / الفرع</th><th>الصنف</th><th>الحجم</th><th>العبوة</th><th>المفتاح</th><th>المستلم</th><th>المُغلَّف</th><th>المصروف (مغلف)</th><th>المتبقي المغلف (جاهز)</th><th>المصروف (طازج)</th><th>المخزون الخام</th><th>الإجمالي المتبقي</th></tr></thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.key}>
+                <tr key={`${r.warehouseId}|${r.key}`}>
+                  <td className="small"><b>{r.warehouseName}</b><span className="muted" style={{ display: 'block' }}>{r.branchName}</span></td>
                   <td><b>{r.item}</b></td><td>{r.size}</td><td>{r.packaging}</td>
                   <td><span className="key-cell">{r.key}</span>{r.surplus > 0.001 && <span className="small down" style={{ display: 'block' }}>⚠ زيادة تغليف {fmtKg(r.surplus)}</span>}</td>
                   <td className="num">{fmtKg(r.received)}</td>
@@ -848,7 +884,7 @@ export function SummaryScreen({ routeParam }: { routeParam?: RouteParam }) {
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={4}>الإجمالي</td>
+                <td colSpan={5}>الإجمالي</td>
                 <td className="num">{fmtKg(totals.received)}</td>
                 <td className="num">{fmtKg(totals.packed)}</td>
                 <td className="num">{fmtKg(totals.issuedPacked)}</td>

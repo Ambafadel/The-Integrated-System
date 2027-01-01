@@ -43,6 +43,12 @@ export const money = (n: number) => fmtNum(Math.round(n));
 export const daysBetween = (a: string, b: string) =>
   Math.round((new Date(b + 'T00:00:00').getTime() - new Date(a + 'T00:00:00').getTime()) / 86400000);
 
+export const addDaysISO = (iso: string, n: number) => {
+  const d = new Date(iso + 'T00:00:00');
+  d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 export const deviceName = () => {
   const ua = navigator.userAgent;
   if (/Android/i.test(ua)) return 'Android';
@@ -56,14 +62,14 @@ export const deviceName = () => {
 export type Permission =
   | 'warehouse.create' | 'warehouse.edit' | 'warehouse.delete'
   | 'receipts.create' | 'packaging.create' | 'issuance.create'
-  | 'override' | 'pricing' | 'accounting.create' | 'accounting.post'
+  | 'override' | 'pricing' | 'accounting.create' | 'accounting.post' | 'inventory.approve'
   | 'reports.view' | 'settings.manage' | 'users.manage' | 'audit.view' | 'lists.manage' | 'parties.manage';
 
 const ROLE_PERMS: Record<RoleId, Permission[]> = {
-  admin: ['warehouse.create', 'warehouse.edit', 'warehouse.delete', 'receipts.create', 'packaging.create', 'issuance.create', 'override', 'pricing', 'accounting.create', 'accounting.post', 'reports.view', 'settings.manage', 'users.manage', 'audit.view', 'lists.manage', 'parties.manage'],
-  manager: ['warehouse.edit', 'override', 'pricing', 'reports.view', 'audit.view'],
+  admin: ['warehouse.create', 'warehouse.edit', 'warehouse.delete', 'receipts.create', 'packaging.create', 'issuance.create', 'override', 'pricing', 'accounting.create', 'accounting.post', 'inventory.approve', 'reports.view', 'settings.manage', 'users.manage', 'audit.view', 'lists.manage', 'parties.manage'],
+  manager: ['warehouse.edit', 'override', 'pricing', 'inventory.approve', 'reports.view', 'audit.view'],
   storekeeper: ['warehouse.create', 'warehouse.edit', 'packaging.create', 'issuance.create'],
-  accountant: ['pricing', 'accounting.create', 'accounting.post', 'reports.view', 'parties.manage'],
+  accountant: ['pricing', 'accounting.create', 'accounting.post', 'inventory.approve', 'reports.view', 'parties.manage'],
   procurement: ['warehouse.create', 'warehouse.edit', 'receipts.create', 'parties.manage', 'pricing'],
   viewer: ['reports.view'],
 };
@@ -82,6 +88,19 @@ export const can = (role: RoleId, perm: Permission) => ROLE_PERMS[role]?.include
 /* ---------------- المخزون والحسابات ---------------- */
 export const keyOf = (item: string, size: string, packaging: string) =>
   `${item.trim()}_${size.trim()}_${packaging.trim()}`;
+
+export const warehouseOf = (db: DB, id?: string) => db.warehouses?.find((w) => w.id === id);
+export const warehouseName = (db: DB, id?: string) => warehouseOf(db, id)?.name ?? 'المخزن الرئيسي';
+export const branchOfWarehouse = (db: DB, warehouseId?: string) => {
+  const w = warehouseOf(db, warehouseId);
+  return db.branches?.find((b) => b.id === w?.branchId);
+};
+export const branchNameOfWarehouse = (db: DB, warehouseId?: string) => branchOfWarehouse(db, warehouseId)?.name ?? '—';
+export const mainWarehouseIdOf = (db: DB) =>
+  db.settings.mainWarehouseId && warehouseOf(db, db.settings.mainWarehouseId)
+    ? db.settings.mainWarehouseId
+    : (db.warehouses?.find((w) => w.active)?.id ?? '');
+export const activeWarehouses = (db: DB) => (db.warehouses ?? []).filter((w) => w.active);
 
 export const partyName = (db: DB, id?: string) => db.parties.find((p) => p.id === id)?.name ?? '—';
 export const accountName = (db: DB, id?: string) => db.accounts.find((a) => a.id === id)?.name ?? '—';
@@ -120,37 +139,59 @@ export function receiptStatus(db: DB, r: Receipt, packedMap?: Map<string, number
 export interface SummaryRow {
   key: string;
   item: string; size: string; packaging: string;
+  warehouseId: string; warehouseName: string; branchName: string;
   received: number; packed: number; allocated: number;
   issuedPacked: number; issuedFresh: number;
+  transferInPacked: number; transferInFresh: number; transferOutPacked: number; transferOutFresh: number;
+  adjPacked: number; adjFresh: number;
   remainingPacked: number; raw: number; totalRemaining: number; surplus: number;
 }
 
 export function summaryRows(db: DB): SummaryRow[] {
   const map = new Map<string, SummaryRow>();
-  const get = (item: string, size: string, packaging: string) => {
-    const k = keyOf(item, size, packaging);
-    if (!map.has(k)) map.set(k, { key: k, item, size, packaging, received: 0, packed: 0, allocated: 0, issuedPacked: 0, issuedFresh: 0, remainingPacked: 0, raw: 0, totalRemaining: 0, surplus: 0 });
+  const get = (item: string, size: string, packaging: string, warehouseId: string) => {
+    const k = `${warehouseId}|${keyOf(item, size, packaging)}`;
+    if (!map.has(k)) map.set(k, {
+      key: keyOf(item, size, packaging), item, size, packaging, warehouseId,
+      warehouseName: warehouseName(db, warehouseId), branchName: branchNameOfWarehouse(db, warehouseId),
+      received: 0, packed: 0, allocated: 0, issuedPacked: 0, issuedFresh: 0,
+      transferInPacked: 0, transferInFresh: 0, transferOutPacked: 0, transferOutFresh: 0, adjPacked: 0, adjFresh: 0,
+      remainingPacked: 0, raw: 0, totalRemaining: 0, surplus: 0,
+    });
     return map.get(k)!;
   };
   const { packedByReceipt, surplusByPackaging } = allocations(db);
-  for (const r of db.receipts) { const row = get(r.item, r.size, r.packaging); row.received += r.qty; row.allocated += packedByReceipt.get(r.id) ?? 0; }
-  for (const p of db.packagings) { const row = get(p.item, p.size, p.packaging); row.packed += p.qty; row.surplus += surplusByPackaging.get(p.id) ?? 0; }
+  for (const r of db.receipts) { const row = get(r.item, r.size, r.packaging, r.warehouseId); row.received += r.qty; row.allocated += packedByReceipt.get(r.id) ?? 0; }
+  for (const pk of db.packagings) { const row = get(pk.item, pk.size, pk.packaging, pk.warehouseId); row.packed += pk.qty; row.surplus += surplusByPackaging.get(pk.id) ?? 0; }
   for (const i of db.issuances) {
-    const row = get(i.item, i.size, i.packaging);
+    const row = get(i.item, i.size, i.packaging, i.warehouseId);
     if (i.source === 'المغلف') row.issuedPacked += i.qty; else row.issuedFresh += i.qty;
   }
+  for (const t of db.transfers ?? []) {
+    if (t.status !== 'completed') continue;
+    const src = get(t.item, t.size, t.packaging, t.fromWarehouseId);
+    const dst = get(t.item, t.size, t.packaging, t.toWarehouseId);
+    if (t.stockType === 'المغلف') { src.transferOutPacked += t.qty; dst.transferInPacked += t.qty; }
+    else { src.transferOutFresh += t.qty; dst.transferInFresh += t.qty; }
+  }
+  for (const a of db.stockAdjustments ?? []) {
+    const row = get(a.item, a.size, a.packaging, a.warehouseId);
+    row.adjPacked += a.qtyPackedDelta; row.adjFresh += a.qtyFreshDelta;
+  }
   for (const row of map.values()) {
-    row.remainingPacked = row.packed - row.issuedPacked;
-    row.raw = row.received - row.allocated - row.issuedFresh;
+    row.remainingPacked = row.packed + row.transferInPacked - row.transferOutPacked - row.issuedPacked + row.adjPacked;
+    row.raw = row.received - row.allocated - row.issuedFresh + row.transferInFresh - row.transferOutFresh + row.adjFresh;
     row.totalRemaining = row.remainingPacked + row.raw;
   }
   return [...map.values()].sort((a, b) => b.totalRemaining - a.totalRemaining);
 }
 
-export function availableFor(db: DB, item: string, size: string, packaging: string, source: string): number {
-  const row = summaryRows(db).find((r) => r.key === keyOf(item, size, packaging));
-  if (!row) return 0;
-  return source === 'المغلف' ? row.remainingPacked : row.raw;
+export function availableFor(db: DB, item: string, size: string, packaging: string, source: string, warehouseId?: string): number {
+  const k = keyOf(item, size, packaging);
+  const rows = summaryRows(db).filter((r) => r.key === k && (!warehouseId || warehouseId === 'all' || r.warehouseId === warehouseId));
+  if (!rows.length) return 0;
+  const pick = (r: SummaryRow) => (source === 'المغلف' ? r.remainingPacked : r.raw);
+  return warehouseId && warehouseId !== 'all' ? pick(rows[0]) : rows.reduce((s, r) => s + pick(r), 0);
 }
 
 /** المتبقي غير المغلف من سندات استلام محددة (للتحقق في التغليف) */
@@ -198,7 +239,7 @@ export const TYPE_NAMES: Record<string, string> = {
 
 export interface MonthPoint { label: string; received: number; packed: number; issued: number }
 
-export function monthlySeries(db: DB, months = 6): MonthPoint[] {
+export function monthlySeries(db: DB, months = 6, warehouseId?: string): MonthPoint[] {
   const out: MonthPoint[] = [];
   const now = new Date();
   for (let i = months - 1; i >= 0; i--) {
@@ -206,11 +247,12 @@ export function monthlySeries(db: DB, months = 6): MonthPoint[] {
     const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const label = d.toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' });
     const inMonth = (iso: string) => iso.startsWith(ym);
+    const wh = (w: string) => !warehouseId || warehouseId === 'all' || w === warehouseId;
     out.push({
       label,
-      received: db.receipts.filter((r) => inMonth(r.date)).reduce((s, r) => s + r.qty, 0),
-      packed: db.packagings.filter((p) => inMonth(p.date)).reduce((s, p) => s + p.qty, 0),
-      issued: db.issuances.filter((x) => inMonth(x.date)).reduce((s, x) => s + x.qty, 0),
+      received: db.receipts.filter((r) => inMonth(r.date) && wh(r.warehouseId)).reduce((s, r) => s + r.qty, 0),
+      packed: db.packagings.filter((p) => inMonth(p.date) && wh(p.warehouseId)).reduce((s, p) => s + p.qty, 0),
+      issued: db.issuances.filter((x) => inMonth(x.date) && wh(x.warehouseId)).reduce((s, x) => s + x.qty, 0),
     });
   }
   return out;
@@ -262,8 +304,190 @@ export function computeAlerts(db: DB): AlertItem[] {
       alerts.push({ id: `unposted-i-${i.id}`, title: 'سند صرف مسعّر بانتظار الترحيل', desc: `${i.voucherNo} — ${i.item} إلى ${partyName(db, i.partyId)}`, severity: 'info', screen: 'issuance', highlightId: i.id });
   }
 
+  // حدود المخزون الدنيا
+  {
+    const rows = summaryRows(db);
+    const rowOf = new Map(rows.map((r) => [`${r.warehouseId}|${r.key}`, r]));
+    for (const ms of db.minStocks ?? []) {
+      const row = rowOf.get(`${ms.warehouseId}|${keyOf(ms.item, ms.size, ms.packaging)}`);
+      const whName = warehouseName(db, ms.warehouseId);
+      if (ms.minPacked > 0 && (!row || (row.remainingPacked >= 0 && row.remainingPacked < ms.minPacked))) {
+        alerts.push({ id: `minpacked-${ms.id}`, title: 'مخزون جاهز دون الحد الأدنى', desc: `${ms.item} ${ms.size} — ${whName}: الحالي ${fmtKg(row?.remainingPacked ?? 0)} كغ والحد الأدنى ${fmtKg(ms.minPacked)} كغ`, severity: 'warn', screen: 'inventory' });
+      }
+      if (ms.minRaw > 0 && (!row || (row.raw >= 0 && row.raw < ms.minRaw))) {
+        alerts.push({ id: `minraw-${ms.id}`, title: 'مخزون خام دون الحد الأدنى', desc: `${ms.item} ${ms.size} — ${whName}: الحالي ${fmtKg(row?.raw ?? 0)} كغ والحد الأدنى ${fmtKg(ms.minRaw)} كغ`, severity: 'warn', screen: 'inventory' });
+      }
+    }
+  }
+
+  // صلاحية الدفعات (خلال 30 يوماً أو منتهية)
+  {
+    const groups = new Map<string, { qty: number; expiry: string; item: string; pool: string; wh: string }>();
+    for (const b of batchRemaining(db)) {
+      const daysLeft = daysBetween(today, b.expiryDate);
+      if (daysLeft > 30) continue;
+      const gk = `${b.warehouseId}|${b.item}|${b.size}|${b.pool}`;
+      const g = groups.get(gk) ?? { qty: 0, expiry: b.expiryDate, item: `${b.item} ${b.size}`, pool: b.pool, wh: b.warehouseId };
+      g.qty += b.qty;
+      if (b.expiryDate < g.expiry) g.expiry = b.expiryDate;
+      groups.set(gk, g);
+    }
+    for (const [gk, g] of groups) {
+      const daysLeft = daysBetween(today, g.expiry);
+      alerts.push({
+        id: `expiry-${gk}`, title: daysLeft < 0 ? 'دفعة منتهية الصلاحية في المخزن!' : 'دفعة تقترب من انتهاء الصلاحية',
+        desc: `${g.item} (${g.pool}) — ${warehouseName(db, g.wh)}: ${fmtKg(g.qty)} كغ تنتهي ${fmtDateShort(g.expiry)} (${daysLeft < 0 ? `متجاوزة بـ ${-daysLeft} يوم` : `بعد ${daysLeft} يوم`})`,
+        severity: daysLeft < 0 ? 'danger' : 'warn', screen: 'inventory',
+      });
+    }
+  }
+
+  // تحويلات معلّقة
+  {
+    const pending = (db.transfers ?? []).filter((t) => t.status === 'pending');
+    if (pending.length) {
+      alerts.push({ id: 'pending-transfers', title: 'تحويلات مخزنية بانتظار التنفيذ', desc: `${pending.length} تحويل لم يُنفَّذ بعد (إجمالي ${fmtKg(pending.reduce((s, t) => s + t.qty, 0))} كغ) — أكمل إجراءات النقل والاستلام`, severity: 'info', screen: 'transfers' });
+    }
+  }
+
+  // فترة سابقة لم تُقفل
+  {
+    const now = new Date();
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const prevYM = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+    if (lockedThrough(db) < prevYM) {
+      alerts.push({ id: 'period-open', title: 'فترة محاسبية سابقة غير مقفلة', desc: `الشهر السابق (${prevYM}) لم يُقفل بعد — أقفِل الفترة المحاسبية من شاشة إقفال الفترات لحماية الأرصدة المرحّلة`, severity: 'info', screen: 'periods' });
+    }
+  }
+
   alerts.sort((a, b) => (a.severity === 'danger' ? 0 : a.severity === 'warn' ? 1 : 2) - (b.severity === 'danger' ? 0 : b.severity === 'warn' ? 1 : 2));
   return alerts;
+}
+
+
+/* ---------------- إقفال الفترات المحاسبية ---------------- */
+export function lockedThrough(db: DB): string {
+  const locks = db.periodLocks ?? [];
+  if (!locks.length) return '';
+  return locks.map((l) => l.yearMonth).sort().slice(-1)[0];
+}
+export function isLocked(db: DB, date?: string): boolean {
+  if (!date) return false;
+  const through = lockedThrough(db);
+  return !!through && date.slice(0, 7) <= through;
+}
+export function lockInfo(db: DB, date?: string): { locked: boolean; through: string } {
+  return { locked: isLocked(db, date), through: lockedThrough(db) };
+}
+
+/* ---------------- تكلفة الوحدة (متوسط مرجح للمشتريات) ---------------- */
+export function unitCostForItem(db: DB, item: string): number {
+  const priced = db.receipts.filter((r) => r.item === item && r.unitPrice > 0);
+  if (priced.length) {
+    const qty = priced.reduce((s, r) => s + r.qty, 0);
+    const cost = priced.reduce((s, r) => s + toBase(db, r.qty * r.unitPrice, r.currency, r.date), 0);
+    return qty > 0 ? cost / qty : 0;
+  }
+  const sold = db.issuances.filter((i) => i.item === item && i.unitPrice > 0);
+  if (sold.length) {
+    const qty = sold.reduce((s, i) => s + i.qty, 0);
+    const cost = sold.reduce((s, i) => s + toBase(db, i.qty * i.unitPrice, i.currency, i.date), 0);
+    return qty > 0 ? cost / qty : 0;
+  }
+  return 0;
+}
+
+/* ---------------- تفاصيل توزيع التغليف والدفعات والصلاحية ---------------- */
+export interface AllocationDetail { packagingId: string; packagingVoucherNo: string; date: string; receiptId: string; qty: number }
+export function allocationDetails(db: DB): AllocationDetail[] {
+  const out: AllocationDetail[] = [];
+  const remaining = new Map<string, number>();
+  for (const r of db.receipts) remaining.set(r.id, r.qty);
+  const sorted = [...db.packagings].sort((a, b) => a.date.localeCompare(b.date) || a.voucherNo.localeCompare(b.voucherNo));
+  for (const pk of sorted) {
+    let left = pk.qty;
+    for (const rid of pk.receiptIds) {
+      const room = Math.max(0, remaining.get(rid) ?? 0);
+      const take = Math.min(room, left);
+      if (take > 0) { out.push({ packagingId: pk.id, packagingVoucherNo: pk.voucherNo, date: pk.date, receiptId: rid, qty: take }); remaining.set(rid, room - take); }
+      left -= take;
+      if (left <= 0) break;
+    }
+  }
+  return out;
+}
+
+export const shelfLifeFor = (db: DB, item: string) =>
+  db.settings.itemShelfLife?.[item] ?? db.settings.defaultShelfLifeDays ?? 180;
+
+export interface Batch {
+  receiptId: string; voucherNo: string; item: string; size: string; packaging: string;
+  warehouseId: string; date: string; pool: 'المغلف' | 'الطازج'; qty: number; expiryDate: string;
+}
+
+/** محاكاة FIFO لدفعات المخزون المتبقية (خام/مغلف) حسب تاريخ سند الاستلام */
+export function batchRemaining(db: DB): Batch[] {
+  const batches: Batch[] = db.receipts.map((r) => ({
+    receiptId: r.id, voucherNo: r.voucherNo, item: r.item, size: r.size, packaging: r.packaging,
+    warehouseId: r.warehouseId, date: r.date, pool: 'الطازج' as const, qty: r.qty,
+    expiryDate: addDaysISO(r.date, shelfLifeFor(db, r.item)),
+  }));
+
+  const consumeFIFO = (warehouseId: string, item: string, size: string, packaging: string, pool: string, qty: number): Batch[] => {
+    const pieces: Batch[] = [];
+    let left = qty;
+    const ordered = batches.filter((b) => b.qty > 0.001 && b.warehouseId === warehouseId && b.pool === pool && b.item === item && b.size === size && b.packaging === packaging)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    for (const b of ordered) {
+      if (left <= 0) break;
+      const take = Math.min(b.qty, left);
+      b.qty -= take; left -= take;
+      pieces.push({ ...b, qty: take });
+    }
+    return pieces;
+  };
+
+  type Ev =
+    | { date: string; pri: number; kind: 'alloc'; wh: string; receiptId: string; qty: number; pk: PackagingVoucher }
+    | { date: string; pri: number; kind: 'issue'; wh: string; item: string; size: string; packaging: string; pool: string; qty: number }
+    | { date: string; pri: number; kind: 'transfer'; t: DB['transfers'][0] }
+    | { date: string; pri: number; kind: 'adj'; a: DB['stockAdjustments'][0] };
+
+  const events: Ev[] = [];
+  for (const d of allocationDetails(db)) {
+    const pk = db.packagings.find((x) => x.id === d.packagingId);
+    const r = db.receipts.find((x) => x.id === d.receiptId);
+    if (pk && r) events.push({ date: d.date, pri: 1, kind: 'alloc', wh: pk.warehouseId, receiptId: d.receiptId, qty: d.qty, pk });
+  }
+  for (const i of db.issuances) events.push({ date: i.date, pri: 3, kind: 'issue', wh: i.warehouseId, item: i.item, size: i.size, packaging: i.packaging, pool: i.source, qty: i.qty });
+  for (const t of db.transfers ?? []) if (t.status === 'completed') events.push({ date: t.date, pri: 2, kind: 'transfer', t });
+  for (const a of db.stockAdjustments ?? []) events.push({ date: a.date, pri: 2, kind: 'adj', a });
+  events.sort((x, y) => x.date.localeCompare(y.date) || x.pri - y.pri);
+
+  for (const ev of events) {
+    if (ev.kind === 'alloc') {
+      const r = db.receipts.find((x) => x.id === ev.receiptId)!;
+      const b = batches.find((x) => x.receiptId === ev.receiptId && x.pool === 'الطازج');
+      if (b) b.qty = Math.max(0, b.qty - ev.qty);
+      batches.push({
+        receiptId: r.id, voucherNo: r.voucherNo, item: ev.pk.item, size: ev.pk.size, packaging: ev.pk.packaging,
+        warehouseId: ev.pk.warehouseId, date: r.date, pool: 'المغلف', qty: ev.qty,
+        expiryDate: addDaysISO(r.date, shelfLifeFor(db, r.item)),
+      });
+    } else if (ev.kind === 'issue') {
+      consumeFIFO(ev.wh, ev.item, ev.size, ev.packaging, ev.pool, ev.qty);
+    } else if (ev.kind === 'transfer') {
+      const pieces = consumeFIFO(ev.t.fromWarehouseId, ev.t.item, ev.t.size, ev.t.packaging, ev.t.stockType, ev.t.qty);
+      for (const piece of pieces) batches.push({ ...piece, warehouseId: ev.t.toWarehouseId });
+    } else {
+      const a = ev.a;
+      if (a.qtyPackedDelta > 0) batches.push({ receiptId: '', voucherNo: 'تسوية جرد', item: a.item, size: a.size, packaging: a.packaging, warehouseId: a.warehouseId, date: a.date, pool: 'المغلف', qty: a.qtyPackedDelta, expiryDate: addDaysISO(a.date, shelfLifeFor(db, a.item)) });
+      else if (a.qtyPackedDelta < 0) consumeFIFO(a.warehouseId, a.item, a.size, a.packaging, 'المغلف', -a.qtyPackedDelta);
+      if (a.qtyFreshDelta > 0) batches.push({ receiptId: '', voucherNo: 'تسوية جرد', item: a.item, size: a.size, packaging: a.packaging, warehouseId: a.warehouseId, date: a.date, pool: 'الطازج', qty: a.qtyFreshDelta, expiryDate: addDaysISO(a.date, shelfLifeFor(db, a.item)) });
+      else if (a.qtyFreshDelta < 0) consumeFIFO(a.warehouseId, a.item, a.size, a.packaging, 'الطازج', -a.qtyFreshDelta);
+    }
+  }
+  return batches.filter((b) => b.qty > 0.001).sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
 }
 
 /* ---------------- تصدير وطباعة ---------------- */

@@ -9,21 +9,22 @@ import { Badge, ProgressBar } from '../ui';
 import type { RouteParam, ScreenId } from '../types';
 
 export default function Dashboard({ navigate }: { navigate: (s: ScreenId, p?: RouteParam) => void }) {
-  const { db, currentUser } = useStore();
+  const { db, currentUser, activeWarehouseId } = useStore();
   const today = todayISO();
   const ym = today.slice(0, 7);
 
   const m = useMemo(() => {
     const inToday = (iso: string) => iso === today;
     const inMonth = (iso: string) => iso.startsWith(ym);
-    const packedToday = db.packagings.filter((p) => inToday(p.date)).reduce((s, p) => s + p.qty, 0);
-    const packedMonth = db.packagings.filter((p) => inMonth(p.date)).reduce((s, p) => s + p.qty, 0);
-    const receivedMonth = db.receipts.filter((r) => inMonth(r.date)).reduce((s, r) => s + r.qty, 0);
-    const receivedTotal = db.receipts.reduce((s, r) => s + r.qty, 0);
-    const packedTotal = db.packagings.reduce((s, p) => s + p.qty, 0);
-    const issuedPackedTotal = db.issuances.filter((i) => i.source === 'المغلف').reduce((s, i) => s + i.qty, 0);
-    const receivedToday = db.receipts.filter((r) => inToday(r.date)).reduce((s, r) => s + r.qty, 0);
-    const issuedToday = db.issuances.filter((i) => inToday(i.date)).reduce((s, i) => s + i.qty, 0);
+    const inWh = (w: string) => !activeWarehouseId || activeWarehouseId === 'all' || w === activeWarehouseId;
+    const packedToday = db.packagings.filter((p) => inToday(p.date) && inWh(p.warehouseId)).reduce((s, p) => s + p.qty, 0);
+    const packedMonth = db.packagings.filter((p) => inMonth(p.date) && inWh(p.warehouseId)).reduce((s, p) => s + p.qty, 0);
+    const receivedMonth = db.receipts.filter((r) => inMonth(r.date) && inWh(r.warehouseId)).reduce((s, r) => s + r.qty, 0);
+    const receivedTotal = db.receipts.filter((r) => inWh(r.warehouseId)).reduce((s, r) => s + r.qty, 0);
+    const packedTotal = db.packagings.filter((p) => inWh(p.warehouseId)).reduce((s, p) => s + p.qty, 0);
+    const issuedPackedTotal = db.issuances.filter((i) => i.source === 'المغلف' && inWh(i.warehouseId)).reduce((s, i) => s + i.qty, 0);
+    const receivedToday = db.receipts.filter((r) => inToday(r.date) && inWh(r.warehouseId)).reduce((s, r) => s + r.qty, 0);
+    const issuedToday = db.issuances.filter((i) => inToday(i.date) && inWh(i.warehouseId)).reduce((s, i) => s + i.qty, 0);
 
     const accType = (id: string) => db.accounts.find((a) => a.id === id)?.type;
     const netIn = (pred: (iso: string) => boolean) => {
@@ -43,14 +44,14 @@ export default function Dashboard({ navigate }: { navigate: (s: ScreenId, p?: Ro
       packingRatio: receivedTotal > 0 ? (packedTotal / receivedTotal) * 100 : 0,
       issueRatio: packedTotal > 0 ? (issuedPackedTotal / packedTotal) * 100 : 0,
     };
-  }, [db, today, ym]);
+  }, [db, today, ym, activeWarehouseId]);
 
-  const series = useMemo(() => monthlySeries(db, 6), [db]);
+  const series = useMemo(() => monthlySeries(db, 6, activeWarehouseId), [db, activeWarehouseId]);
   const maxVal = Math.max(1, ...series.flatMap((s) => [s.received, s.packed, s.issued]));
   const alerts = useMemo(() => computeAlerts(db), [db]);
   const topReady = useMemo(
-    () => summaryRows(db).filter((r) => r.remainingPacked > 0).sort((a, b) => b.remainingPacked - a.remainingPacked).slice(0, 7),
-    [db]
+    () => summaryRows(db).filter((r) => r.remainingPacked > 0 && (!activeWarehouseId || activeWarehouseId === 'all' || r.warehouseId === activeWarehouseId)).sort((a, b) => b.remainingPacked - a.remainingPacked).slice(0, 7),
+    [db, activeWarehouseId]
   );
   const recentAudit = db.audit.slice(0, 6);
   const cashBalance = accountBalance(db, 'acc_cash') + accountBalance(db, 'acc_bank');
@@ -164,7 +165,7 @@ export default function Dashboard({ navigate }: { navigate: (s: ScreenId, p?: Ro
               <span className={`top-rank ${i < 3 ? `r${i + 1}` : ''}`}>{i + 1}</span>
               <span style={{ flex: 1 }}>
                 <b style={{ fontSize: 13.5 }}>{r.item} — {r.size}</b>
-                <span className="small muted" style={{ display: 'block' }}>{r.packaging}</span>
+                <span className="small muted" style={{ display: 'block' }}>{r.packaging} · {r.warehouseName}</span>
               </span>
               <Badge tone="teal">{fmtKg(r.remainingPacked)} كغ جاهز</Badge>
             </div>

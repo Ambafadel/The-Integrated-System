@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Building2, Camera, Check, Download, FileSpreadsheet, Fingerprint, KeyRound, ListChecks,
-  Lock, Pencil, Plus, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload, Users, X,
+  Lock, Pencil, Plus, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload, Users, Warehouse, X,
 } from 'lucide-react';
 import { useStore } from '../store';
 import {
-  accountBalance, can, deviceName, exportExcel, fileToCompressedDataUrl, fmtDate, fmtDateShort,
-  fmtNum, ROLE_NAMES, uid,
+  accountBalance, activeWarehouses, can, deviceName, exportExcel, fileToCompressedDataUrl, fmtDate, fmtDateShort,
+  fmtNum, ROLE_NAMES, summaryRows, uid, warehouseName,
 } from '../lib';
 import { Badge, ComboSelect, ConfirmDialog, EmptyState, Field, Modal, PageHeader } from '../ui';
 import { biometricEnroll, webAuthnSupported } from './Auth';
 import type { DB, Party, RoleId, RouteParam, User } from '../types';
 
-type Tab = 'establishment' | 'parties' | 'users' | 'security' | 'audit' | 'backup';
+type Tab = 'establishment' | 'parties' | 'branches' | 'users' | 'security' | 'audit' | 'backup';
 
 export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam }) {
   const { db, update, toast, currentUser, replaceDB, resetDemo, lastSync } = useStore();
@@ -36,7 +36,7 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
   // نموذج مستخدم
   const [userModal, setUserModal] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
-  const [userForm, setUserForm] = useState({ name: '', email: '', phone: '', role: 'viewer' as RoleId, password: '', pin: '', active: true });
+  const [userForm, setUserForm] = useState({ name: '', email: '', phone: '', role: 'viewer' as RoleId, password: '', pin: '', active: true, warehouseId: '' });
   const [userToDelete, setUserToDelete] = useState<User | null>(null);
 
   // أمان
@@ -131,6 +131,59 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
     toast('تم حذف القيمة من القائمة');
   };
 
+  /* الفروع والمخازن */
+  const [branchModal, setBranchModal] = useState(false);
+  const [editingBranch, setEditingBranch] = useState<DB['branches'][0] | null>(null);
+  const [branchForm, setBranchForm] = useState({ name: '', code: '', address: '', phone: '', active: true });
+  const [branchToDelete, setBranchToDelete] = useState<DB['branches'][0] | null>(null);
+  const [whModal, setWhModal] = useState(false);
+  const [editingWh, setEditingWh] = useState<DB['warehouses'][0] | null>(null);
+  const [whForm, setWhForm] = useState({ name: '', code: '', branchId: '', location: '', active: true });
+  const [whToDelete, setWhToDelete] = useState<DB['warehouses'][0] | null>(null);
+
+  const saveBranch = () => {
+    if (!branchForm.name.trim() || !branchForm.code.trim()) { toast('اسم الفرع ورمزه مطلوبان', 'error'); return; }
+    if (db.branches.some((b) => b.code.toLowerCase() === branchForm.code.trim().toLowerCase() && b.id !== editingBranch?.id)) { toast('رمز الفرع مستخدم مسبقاً', 'error'); return; }
+    update((draft) => {
+      if (editingBranch) draft.branches = draft.branches.map((b) => (b.id === editingBranch.id ? { ...b, ...branchForm, name: branchForm.name.trim(), code: branchForm.code.trim() } : b));
+      else draft.branches.push({ id: uid('br'), ...branchForm, name: branchForm.name.trim(), code: branchForm.code.trim(), isMain: draft.branches.length === 0 });
+    }, { action: editingBranch ? 'تعديل فرع' : 'إنشاء فرع', entity: 'فرع', entityId: editingBranch?.id, details: branchForm.name });
+    toast(editingBranch ? 'تم تحديث الفرع' : 'تم إنشاء الفرع — أضف مخازنه الآن');
+    setBranchModal(false);
+  };
+  const deleteBranch = () => {
+    if (!branchToDelete) return;
+    if (db.warehouses.some((w) => w.branchId === branchToDelete.id)) { toast('لا يمكن حذف فرع لديه مخازن — عطّل تفعيله أو انقل مخازنه أولاً', 'error'); setBranchToDelete(null); return; }
+    update((draft) => { draft.branches = draft.branches.filter((b) => b.id !== branchToDelete.id); }, { action: 'حذف فرع', entity: 'فرع', entityId: branchToDelete.id, details: branchToDelete.name });
+    toast('تم حذف الفرع');
+    setBranchToDelete(null);
+  };
+  const saveWarehouse = () => {
+    if (!whForm.name.trim() || !whForm.code.trim() || !whForm.branchId) { toast('اسم المخزن ورمزه وفرعه مطلوبة', 'error'); return; }
+    if (db.warehouses.some((w) => w.code.toLowerCase() === whForm.code.trim().toLowerCase() && w.id !== editingWh?.id)) { toast('رمز المخزن مستخدم مسبقاً', 'error'); return; }
+    update((draft) => {
+      if (editingWh) draft.warehouses = draft.warehouses.map((w) => (w.id === editingWh.id ? { ...w, ...whForm, name: whForm.name.trim(), code: whForm.code.trim() } : w));
+      else draft.warehouses.push({ id: uid('wh'), ...whForm, name: whForm.name.trim(), code: whForm.code.trim() });
+    }, { action: editingWh ? 'تعديل مخزن' : 'إنشاء مخزن', entity: 'مخزن', entityId: editingWh?.id, details: whForm.name });
+    toast(editingWh ? 'تم تحديث المخزن' : 'تم إنشاء المخزن — سيظهر فوراً في كل سندات الاستلام والتغليف والصرف والتحويلات');
+    setWhModal(false);
+  };
+  const whInUse = (id: string) =>
+    db.receipts.some((r) => r.warehouseId === id) || db.packagings.some((x) => x.warehouseId === id) ||
+    db.issuances.some((x) => x.warehouseId === id) || db.transfers.some((t) => t.fromWarehouseId === id || t.toWarehouseId === id) ||
+    db.stockCounts.some((c) => c.warehouseId === id) || db.minStocks.some((m) => m.warehouseId === id);
+  const deleteWarehouse = () => {
+    if (!whToDelete) return;
+    if (whInUse(whToDelete.id)) { toast('هذا المخزن مستخدم في سندات وحركات — لا يمكن حذفه، عطّل تفعيله بدلاً من ذلك', 'error'); setWhToDelete(null); return; }
+    update((draft) => { draft.warehouses = draft.warehouses.filter((w) => w.id !== whToDelete.id); }, { action: 'حذف مخزن', entity: 'مخزن', entityId: whToDelete.id, details: whToDelete.name });
+    toast('تم حذف المخزن');
+    setWhToDelete(null);
+  };
+  const setMainWarehouse = (id: string) => {
+    update((draft) => { draft.settings.mainWarehouseId = id; }, { action: 'تعيين مخزن رئيسي افتراضي', entity: 'مخزن', entityId: id, details: warehouseName(db, id) });
+    toast('أصبح هذا المخزن هو الافتراضي في السندات الجديدة');
+  };
+
   /* الأطراف */
   const openPartyCreate = () => { setEditingParty(null); setPartyForm({ name: '', kind: 'supplier', phone: '', address: '', notes: '' }); setPartyModal(true); };
   const openPartyEdit = (p: Party) => { setEditingParty(p); setPartyForm({ name: p.name, kind: p.kind, phone: p.phone, address: p.address, notes: p.notes }); setPartyModal(true); };
@@ -173,8 +226,8 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
   };
 
   /* المستخدمون */
-  const openUserCreate = () => { setEditingUser(null); setUserForm({ name: '', email: '', phone: '', role: 'viewer', password: '', pin: '', active: true }); setUserModal(true); };
-  const openUserEdit = (u: User) => { setEditingUser(u); setUserForm({ name: u.name, email: u.email, phone: u.phone, role: u.role, password: u.password, pin: u.pin, active: u.active }); setUserModal(true); };
+  const openUserCreate = () => { setEditingUser(null); setUserForm({ name: '', email: '', phone: '', role: 'viewer', password: '', pin: '', active: true, warehouseId: '' }); setUserModal(true); };
+  const openUserEdit = (u: User) => { setEditingUser(u); setUserForm({ name: u.name, email: u.email, phone: u.phone, role: u.role, password: u.password, pin: u.pin, active: u.active, warehouseId: u.warehouseId ?? '' }); setUserModal(true); };
   const saveUser = () => {
     if (!userForm.name.trim() || !userForm.email.trim()) { toast('الاسم والبريد مطلوبان', 'error'); return; }
     if (db.users.some((u) => u.email.toLowerCase() === userForm.email.trim().toLowerCase() && u.id !== editingUser?.id)) { toast('البريد مستخدم لحساب آخر', 'error'); return; }
@@ -183,7 +236,7 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
       if (editingUser) {
         draft.users = draft.users.map((u) => (u.id === editingUser.id ? { ...u, ...userForm, name: userForm.name.trim(), email: userForm.email.trim(), password: userForm.password || u.password, pin: userForm.pin || u.pin, lastLogin: u.lastLogin } : u));
       } else {
-        draft.users.push({ id: uid('u'), name: userForm.name.trim(), email: userForm.email.trim(), phone: userForm.phone, role: userForm.role, password: userForm.password || '123456', pin: /^\d{4}$/.test(userForm.pin) ? userForm.pin : '1234', active: userForm.active });
+        draft.users.push({ id: uid('u'), name: userForm.name.trim(), email: userForm.email.trim(), phone: userForm.phone, role: userForm.role, password: userForm.password || '123456', pin: /^\d{4}$/.test(userForm.pin) ? userForm.pin : '1234', active: userForm.active, warehouseId: userForm.warehouseId || undefined });
       }
     }, { action: editingUser ? 'تعديل مستخدم' : 'إنشاء مستخدم', entity: 'مستخدم', entityId: editingUser?.id, details: `${userForm.name} — ${ROLE_NAMES[userForm.role]}` });
     toast(editingUser ? 'تم تحديث المستخدم وصلاحياته' : 'تم إنشاء الحساب — يمكنه الدخول فوراً');
@@ -227,11 +280,15 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'establishment', label: 'المنشأة والقوائم', icon: <Building2 size={15} /> },
     { id: 'parties', label: 'الموردون والعملاء', icon: <ListChecks size={15} /> },
+    { id: 'branches', label: 'الفروع والمخازن', icon: <Warehouse size={15} /> },
     { id: 'users', label: 'المستخدمون والصلاحيات', icon: <Users size={15} /> },
     { id: 'security', label: 'الأمان والجلسة', icon: <ShieldCheck size={15} /> },
     { id: 'audit', label: 'سجل الرقابة', icon: <Lock size={15} /> },
     { id: 'backup', label: 'النسخ الاحتياطي', icon: <Download size={15} /> },
   ];
+
+  const whStockTotals = new Map<string, number>();
+  for (const r of summaryRows(db)) whStockTotals.set(r.warehouseId, (whStockTotals.get(r.warehouseId) ?? 0) + r.totalRemaining);
 
   return (
     <div className="page-enter">
@@ -350,7 +407,7 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
                         <tr key={u.id} style={{ opacity: u.active ? 1 : 0.55 }}>
                           <td><div className="flex items-center gap-8"><span className="avatar" style={{ width: 36, height: 36, fontSize: 14 }}>{u.name.trim()[0]}</span><b>{u.name}</b>{u.id === currentUser?.id && <Badge tone="teal">أنت</Badge>}</div></td>
                           <td><span dir="ltr">{u.email}</span><span className="small muted" style={{ display: 'block' }} dir="ltr">{u.phone}</span></td>
-                          <td><Badge tone={u.role === 'admin' ? 'red' : u.role === 'accountant' ? 'blue' : u.role === 'storekeeper' ? 'teal' : u.role === 'procurement' ? 'amber' : 'gray'}>{ROLE_NAMES[u.role]}</Badge></td>
+                          <td><Badge tone={u.role === 'admin' ? 'red' : u.role === 'accountant' ? 'blue' : u.role === 'storekeeper' ? 'teal' : u.role === 'procurement' ? 'amber' : 'gray'}>{ROLE_NAMES[u.role]}</Badge><span className="small muted" style={{ display: 'block' }}>{u.warehouseId ? warehouseName(db, u.warehouseId) : 'كل المخازن'}</span></td>
                           <td className="small">{u.lastLogin ? fmtDate(u.lastLogin.slice(0, 10)) : '—'}</td>
                           <td><Badge tone={u.active ? 'green' : 'gray'}>{u.active ? 'مفعّل' : 'معطّل'}</Badge></td>
                           <td>
@@ -476,6 +533,78 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
         </div>
       )}
 
+      {tab === 'branches' && (
+        <div className="anim-rise">
+          <div className="toolbar">
+            <Badge tone="gray">{db.branches.length} فرع</Badge>
+            <Badge tone="teal">{db.warehouses.filter((w) => w.active).length} مخزن مفعّل</Badge>
+            <span className="small muted">كل سند استلام/تغليف/صرف وتجويل وجرد يُسجَّل على مخزن محدد — وسياق الترويسة العلوية يفلتر الشاشات حسب المخزن الحالي</span>
+            <span className="spacer" />
+            {canSettings && (
+              <>
+                <button className="btn btn-ghost" onClick={() => { setEditingBranch(null); setBranchForm({ name: '', code: '', address: '', phone: '', active: true }); setBranchModal(true); }}><Plus size={15} /> فرع جديد</button>
+                <button className="btn btn-primary" onClick={() => { setEditingWh(null); setWhForm({ name: '', code: '', branchId: db.branches[0]?.id ?? '', location: '', active: true }); setWhModal(true); }}><Plus size={15} /> مخزن جديد</button>
+              </>
+            )}
+          </div>
+          <div className="settings-grid" style={{ gridTemplateColumns: '1fr 1.4fr' }}>
+            <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+              <div className="card-title" style={{ padding: '16px 18px 0' }}><Building2 size={18} /> الفروع</div>
+              <div className="table-wrap" style={{ border: 'none' }}>
+                <table className="data" style={{ minWidth: 0 }}>
+                  <thead><tr><th>الفرع</th><th>المخازن</th><th>الحالة</th><th /></tr></thead>
+                  <tbody>
+                    {db.branches.map((b) => (
+                      <tr key={b.id} style={{ opacity: b.active ? 1 : 0.55 }}>
+                        <td><b>{b.name}</b>{b.isMain && <Badge tone="gold">رئيسي</Badge>}<span className="small muted" style={{ display: 'block' }}>{b.code} · {b.address}</span></td>
+                        <td className="num">{db.warehouses.filter((w) => w.branchId === b.id).length}</td>
+                        <td><Badge tone={b.active ? 'green' : 'gray'}>{b.active ? 'مفعّل' : 'معطّل'}</Badge></td>
+                        <td>
+                          {canSettings && (
+                            <div className="row-actions">
+                              <button className="icon-btn" onClick={() => { setEditingBranch(b); setBranchForm({ name: b.name, code: b.code, address: b.address, phone: b.phone, active: b.active }); setBranchModal(true); }}><Pencil size={14} /></button>
+                              <button className="icon-btn red" onClick={() => setBranchToDelete(b)}><Trash2 size={14} /></button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+              <div className="card-title" style={{ padding: '16px 18px 0' }}><Warehouse size={18} /> المخازن والثلاجات</div>
+              <div className="table-wrap" style={{ border: 'none' }}>
+                <table className="data" style={{ minWidth: 0 }}>
+                  <thead><tr><th>المخزن</th><th>الفرع</th><th>رصيد حالي (كغ)</th><th>الحالة</th><th /></tr></thead>
+                  <tbody>
+                    {db.warehouses.map((w) => (
+                      <tr key={w.id} style={{ opacity: w.active ? 1 : 0.55 }}>
+                        <td><b>{w.name}</b>{db.settings.mainWarehouseId === w.id && <Badge tone="gold">افتراضي</Badge>}<span className="small muted" style={{ display: 'block' }}>{w.code} · {w.location || '—'}</span></td>
+                        <td className="small">{db.branches.find((b) => b.id === w.branchId)?.name ?? '—'}</td>
+                        <td className="num">{fmtNum(Math.round(whStockTotals.get(w.id) ?? 0))}</td>
+                        <td><Badge tone={w.active ? 'green' : 'gray'}>{w.active ? 'مفعّل' : 'معطّل'}</Badge></td>
+                        <td>
+                          {canSettings && (
+                            <div className="row-actions">
+                              {db.settings.mainWarehouseId !== w.id && <button className="btn btn-ghost btn-sm" onClick={() => setMainWarehouse(w.id)}>جعله افتراضياً</button>}
+                              <button className="icon-btn" onClick={() => { setEditingWh(w); setWhForm({ name: w.name, code: w.code, branchId: w.branchId, location: w.location, active: w.active }); setWhModal(true); }}><Pencil size={14} /></button>
+                              <button className="icon-btn red" onClick={() => setWhToDelete(w)}><Trash2 size={14} /></button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <p className="small muted mt-8">المخزن الافتراضي يُقترح في كل سند جديد. التحويل بين المخازن من شاشة «التحويلات المخزنية»، وأرصدة كل مخزن تظهر منفصلة في الخلاصة والجرد.</p>
+        </div>
+      )}
+
       {tab === 'backup' && (
         <div className="settings-grid anim-rise">
           <div className="card">
@@ -495,6 +624,43 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
           </div>
         </div>
       )}
+
+      {/* مودال فرع */}
+      <Modal open={branchModal} title={editingBranch ? 'تعديل فرع' : 'إنشاء فرع جديد'} onClose={() => setBranchModal(false)}>
+        <div className="form-grid">
+          <Field label="اسم الفرع"><input className="inp" value={branchForm.name} onChange={(e) => setBranchForm({ ...branchForm, name: e.target.value })} placeholder="مثال: فرع عدن" /></Field>
+          <Field label="رمز الفرع"><input className="inp" dir="ltr" value={branchForm.code} onChange={(e) => setBranchForm({ ...branchForm, code: e.target.value })} placeholder="ADE" /></Field>
+          <Field label="العنوان"><input className="inp" value={branchForm.address} onChange={(e) => setBranchForm({ ...branchForm, address: e.target.value })} /></Field>
+          <Field label="الهاتف"><input className="inp" dir="ltr" value={branchForm.phone} onChange={(e) => setBranchForm({ ...branchForm, phone: e.target.value })} /></Field>
+          <label className="check-row"><input type="checkbox" checked={branchForm.active} onChange={(e) => setBranchForm({ ...branchForm, active: e.target.checked })} /> فرع مفعّل</label>
+        </div>
+        <div className="form-actions">
+          <button className="btn btn-primary" onClick={saveBranch}><Check size={16} /> حفظ الفرع</button>
+          <button className="btn btn-ghost" onClick={() => setBranchModal(false)}>إلغاء</button>
+        </div>
+      </Modal>
+      <ConfirmDialog open={!!branchToDelete} title="حذف فرع" message={`حذف الفرع «${branchToDelete?.name}»؟`} onCancel={() => setBranchToDelete(null)} onConfirm={deleteBranch} />
+
+      {/* مودال مخزن */}
+      <Modal open={whModal} title={editingWh ? 'تعديل مخزن' : 'إنشاء مخزن جديد'} onClose={() => setWhModal(false)}>
+        <div className="form-grid">
+          <Field label="اسم المخزن"><input className="inp" value={whForm.name} onChange={(e) => setWhForm({ ...whForm, name: e.target.value })} placeholder="مثال: مخزن عدن" /></Field>
+          <Field label="رمز المخزن"><input className="inp" dir="ltr" value={whForm.code} onChange={(e) => setWhForm({ ...whForm, code: e.target.value })} placeholder="WH-ADE-01" /></Field>
+          <Field label="الفرع التابع">
+            <select className="inp" value={whForm.branchId} onChange={(e) => setWhForm({ ...whForm, branchId: e.target.value })}>
+              <option value="">اختر الفرع…</option>
+              {db.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          </Field>
+          <Field label="الموقع"><input className="inp" value={whForm.location} onChange={(e) => setWhForm({ ...whForm, location: e.target.value })} /></Field>
+          <label className="check-row"><input type="checkbox" checked={whForm.active} onChange={(e) => setWhForm({ ...whForm, active: e.target.checked })} /> مخزن مفعّل (يظهر في السندات)</label>
+        </div>
+        <div className="form-actions">
+          <button className="btn btn-primary" onClick={saveWarehouse}><Check size={16} /> حفظ المخزن</button>
+          <button className="btn btn-ghost" onClick={() => setWhModal(false)}>إلغاء</button>
+        </div>
+      </Modal>
+      <ConfirmDialog open={!!whToDelete} title="حذف مخزن" message={`حذف المخزن «${whToDelete?.name}»؟`} onCancel={() => setWhToDelete(null)} onConfirm={deleteWarehouse} />
 
       {/* مودال طرف */}
       <Modal open={partyModal} title={editingParty ? 'تعديل طرف' : 'إضافة مورد / عميل جديد'} subtitle="يُنشأ حساب فرعي مرتبط تلقائياً في دليل الحسابات" onClose={() => setPartyModal(false)}>
@@ -529,6 +695,12 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
           </Field>
           <Field label="كلمة المرور"><input className="inp" type="password" dir="ltr" value={userForm.password} onChange={(e) => setUserForm({ ...userForm, password: e.target.value })} placeholder={editingUser ? 'اتركها دون تغيير' : '6 أحرف على الأقل'} /></Field>
           <Field label="رمز PIN للدخول السريع (4 أرقام)"><input className="inp" inputMode="numeric" maxLength={4} dir="ltr" value={userForm.pin} onChange={(e) => setUserForm({ ...userForm, pin: e.target.value.replace(/\D/g, '') })} placeholder="1234" /></Field>
+          <Field label="المخزن المخصص (اختياري)" hint="إن حُدد مخزن يرى المستخدم سنداته فقط ولا يستطيع تغيير سياق المخزن">
+            <select className="inp" value={userForm.warehouseId} onChange={(e) => setUserForm({ ...userForm, warehouseId: e.target.value })}>
+              <option value="">كل مخازن الشركة</option>
+              {activeWarehouses(db).map((w) => <option key={w.id} value={w.id}>{w.name} — {db.branches.find((b) => b.id === w.branchId)?.name ?? ''}</option>)}
+            </select>
+          </Field>
           <label className="check-row"><input type="checkbox" checked={userForm.active} onChange={(e) => setUserForm({ ...userForm, active: e.target.checked })} /> حساب مفعّل (يمكنه الدخول)</label>
         </div>
         <div className="form-actions">

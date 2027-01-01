@@ -1,12 +1,16 @@
 import type { DB } from './types';
 import { daysAgoISO, uid } from './lib';
 
+export const WH_MAIN = 'wh_main_1';
+export const WH_COLD = 'wh_main_2';
+export const WH_ADEN = 'wh_aden_1';
+
 export function seedDB(): DB {
   const d = daysAgoISO;
 
   const users: DB['users'] = [
     { id: 'u_admin', name: 'عمار بافضل', email: 'amar@integrated.system', phone: '967770000000', password: 'admin123', pin: '1234', role: 'admin', active: true },
-    { id: 'u_store', name: 'خالد أمين المخزن', email: 'store@integrated.system', phone: '967771111111', password: 'store123', pin: '2222', role: 'storekeeper', active: true },
+    { id: 'u_store', name: 'خالد أمين المخزن', email: 'store@integrated.system', phone: '967771111111', password: 'store123', pin: '2222', role: 'storekeeper', active: true, warehouseId: WH_MAIN },
     { id: 'u_acct', name: 'سارة المحاسبة', email: 'acct@integrated.system', phone: '967772222222', password: 'acct123', pin: '3333', role: 'accountant', active: true },
     { id: 'u_proc', name: 'يوسف مسؤول المشتريات', email: 'proc@integrated.system', phone: '967773333333', password: 'proc123', pin: '4444', role: 'procurement', active: true },
     { id: 'u_manager', name: 'م. المدير التنفيذي', email: 'manager@integrated.system', phone: '967774444444', password: 'manager123', pin: '5555', role: 'manager', active: true },
@@ -26,6 +30,7 @@ export function seedDB(): DB {
     { id: 'acc_rev', code: '4000', name: 'الإيرادات', type: 'revenue' },
     { id: 'acc_sales_local', code: '4100', name: 'مبيعات السوق المحلي', type: 'revenue', parentId: 'acc_rev' },
     { id: 'acc_sales_export', code: '4200', name: 'مبيعات التصدير', type: 'revenue', parentId: 'acc_rev' },
+    { id: 'acc_other_rev', code: '4300', name: 'إيرادات أخرى وفروقات جرد وبنوك', type: 'revenue', parentId: 'acc_rev' },
     { id: 'acc_exp', code: '5000', name: 'المصروفات التشغيلية', type: 'expense' },
     { id: 'acc_exp_ice', code: '5101', name: 'مصروفات الثلج', type: 'expense', parentId: 'acc_exp' },
     { id: 'acc_exp_pack', code: '5102', name: 'مصروفات التغليف والمواد', type: 'expense', parentId: 'acc_exp' },
@@ -34,6 +39,7 @@ export function seedDB(): DB {
     { id: 'acc_exp_labor', code: '5105', name: 'العمالة والأجور', type: 'expense', parentId: 'acc_exp' },
     { id: 'acc_exp_power', code: '5106', name: 'الكهرباء والوقود', type: 'expense', parentId: 'acc_exp' },
     { id: 'acc_exp_other', code: '5107', name: 'مصروفات أخرى', type: 'expense', parentId: 'acc_exp' },
+    { id: 'acc_inv_loss', code: '5300', name: 'خسائر وفروقات الجرد', type: 'expense', parentId: 'acc_exp' },
     { id: 'acc_cogs', code: '5200', name: 'تكلفة المبيعات', type: 'expense', parentId: 'acc_exp' },
   ];
 
@@ -55,7 +61,7 @@ export function seedDB(): DB {
 
   const R = (days: number, supplierId: string, item: string, size: string, packaging: string, qty: number, unitPrice = 0, currency = 'YER'): DB['receipts'][0] => ({
     id: `r_${uid('').slice(0, 6)}${Math.floor(Math.random() * 1e4)}`,
-    voucherNo: '', date: d(days), supplierId, item, size, packaging, qty, unitPrice, currency,
+    voucherNo: '', warehouseId: WH_MAIN, date: d(days), supplierId, item, size, packaging, qty, unitPrice, currency,
     notes: '', createdBy: 'u_store', overrideQty: false,
   });
 
@@ -80,12 +86,16 @@ export function seedDB(): DB {
     R(0, 's2', 'طبوب CM', '4_6', 'كرتون 10kg', 1700, 0),
   ];
   receipts.forEach((r, i) => { r.voucherNo = `RST-${1001 + i}`; });
+  // دفعات حديثة في فرع عدن (لم تُغلَّف بعد) لعرض تعدد الفروع
+  receipts[14].warehouseId = WH_ADEN;
+  receipts[16].warehouseId = WH_ADEN;
+  receipts[17].warehouseId = WH_ADEN;
   const byItem = (item: string, size: string) => receipts.find((r) => r.item === item && r.size === size)!;
 
   const P = (days: number, links: DB['receipts'][0][], qty: number, notes = ''): DB['packagings'][0] => {
     const first = links[0];
     return {
-      id: `pk_${uid('').slice(0, 6)}${Math.floor(Math.random() * 1e4)}`, voucherNo: '', date: d(days),
+      id: `pk_${uid('').slice(0, 6)}${Math.floor(Math.random() * 1e4)}`, voucherNo: '', warehouseId: WH_MAIN, date: d(days),
       receiptIds: links.map((r) => r.id), item: first.item, size: first.size, packaging: first.packaging,
       qty, notes, createdBy: 'u_store', overrideQty: false,
     };
@@ -112,7 +122,7 @@ export function seedDB(): DB {
   packagings.forEach((p, i) => { p.voucherNo = `PKG-${2001 + i}`; });
 
   const I = (days: number, partyId: string, destination: string, source: string, item: string, size: string, packaging: string, qty: number, unitPrice = 0, currency = 'YER', containerNo = ''): DB['issuances'][0] => ({
-    id: `i_${uid('').slice(0, 6)}${Math.floor(Math.random() * 1e4)}`, voucherNo: '', date: '', partyId, destination, source,
+    id: `i_${uid('').slice(0, 6)}${Math.floor(Math.random() * 1e4)}`, voucherNo: '', warehouseId: WH_MAIN, date: '', partyId, destination, source,
     item, size, packaging, qty, unitPrice, currency, containerNo, notes: '', createdBy: 'u_store', overrideQty: false,
   });
   const issuances: DB['issuances'] = [
@@ -209,6 +219,47 @@ export function seedDB(): DB {
 
   journals.forEach((j, i) => { if (!j.ref) j.ref = `JV-${4002 + i}`; });
 
+  const transfers: DB['transfers'] = [
+    { id: `tr_${uid('').slice(0, 6)}a1`, voucherNo: 'TRF-5001', date: d(1), fromWarehouseId: WH_MAIN, toWarehouseId: WH_ADEN, stockType: 'المغلف', item: 'ساردين WS', size: '500/700', packaging: 'كرتون 24Kg', qty: 500, status: 'completed', notes: 'تحويل لتغطية طلب فرع عدن', vehicle: 'دينا — لوحة 12345', createdBy: 'u_store', executedBy: 'u_store' },
+    { id: `tr_${uid('').slice(0, 6)}a2`, voucherNo: 'TRF-5002', date: d(0), fromWarehouseId: WH_MAIN, toWarehouseId: WH_COLD, stockType: 'المغلف', item: 'سيوف A+', size: '10_12', packaging: 'كرتون 12kg', qty: 300, status: 'pending', notes: 'نقل مؤقت لثلاجة الطازج بانتظار اكتمال النقل', vehicle: '', createdBy: 'u_store' },
+  ];
+
+  const stockCountsSeed: DB['stockCounts'] = [
+    {
+      id: `cnt_${uid('').slice(0, 6)}b1`, code: 'CNT-7001', date: d(0), warehouseId: WH_ADEN, status: 'draft',
+      lines: [{ item: 'ساردين WS', size: '500/700', packaging: 'كرتون 24Kg', systemPacked: 500, systemRaw: 0, countedPacked: 480, countedFresh: 0, notes: 'يبدو أن 20 كغ تالفة/مفقودة — بانتظار الاعتماد' }],
+      notes: 'جرد مفاجئ لفرع عدن', createdBy: 'u_store', countedBy: 'u_store',
+    },
+  ];
+
+  const minStocksSeed: DB['minStocks'] = [
+    { id: 'ms1', warehouseId: WH_MAIN, item: 'ساردين WS', size: '200/300', packaging: 'كرتون 24Kg', minPacked: 2000, minRaw: 0 },
+    { id: 'ms2', warehouseId: WH_MAIN, item: 'سيوف A+', size: '10_12', packaging: 'كرتون 12kg', minPacked: 1000, minRaw: 0 },
+    { id: 'ms3', warehouseId: WH_MAIN, item: 'أخطبوط OC', size: '1_up', packaging: 'كرتون 12kg', minPacked: 500, minRaw: 0 },
+    { id: 'ms4', warehouseId: WH_MAIN, item: 'تبانة FT', size: '4_6', packaging: 'كرتون 10kg', minPacked: 500, minRaw: 0 },
+  ];
+
+  // مطابقة بنكية مسوّاة سابقة (قبل 10 أيام)
+  const bankCutoff = d(10);
+  let bankNet = 0;
+  const bankLinesSeed: DB['bankRecs'][0]['lines'] = [];
+  for (const j of journals) {
+    if (j.date > bankCutoff) continue;
+    for (const l of j.lines) {
+      if (l.accountId === 'acc_bank') { bankNet += l.debit - l.credit; bankLinesSeed.push({ journalId: j.id, matched: true }); }
+    }
+  }
+  const bankRecsSeed: DB['bankRecs'] = [
+    { id: `bnk_${uid('').slice(0, 6)}c1`, code: 'BNK-9001', bankAccountId: 'acc_bank', asOfDate: bankCutoff, statementEndingBalance: bankNet, openingClearedBalance: 0, lines: bankLinesSeed, statementLines: [], status: 'reconciled', notes: 'مطابقة الشهر السابق — متساوية بالكامل', createdBy: 'u_acct' },
+  ];
+
+  const twoMonthsAgo = new Date();
+  twoMonthsAgo.setMonth(twoMonthsAgo.getMonth() - 2);
+  const seedLockYM = `${twoMonthsAgo.getFullYear()}-${String(twoMonthsAgo.getMonth() + 1).padStart(2, '0')}`;
+  const periodLocksSeed: DB['periodLocks'] = [
+    { id: 'lock_seed_1', yearMonth: seedLockYM, lockedAt: new Date().toISOString(), lockedBy: 'u_admin', note: 'إقفال تجريبي للفترات السابقة — لا تعديل على سنداتها' },
+  ];
+
   const audit: DB['audit'] = [
     { id: uid('a'), ts: new Date(Date.now() - 2 * 86400000).toISOString(), userId: 'u_store', userName: 'خالد أمين المخزن', action: 'إنشاء', entity: 'سند استلام', entityId: receipts[15].id, details: `${receipts[15].voucherNo} — أخطبوط OC`, device: 'Android' },
     { id: uid('a'), ts: new Date(Date.now() - 5 * 86400000).toISOString(), userId: 'u_acct', userName: 'سارة المحاسبة', action: 'ترحيل محاسبي آلي', entity: 'فاتورة مشتريات', entityId: receipts[6].id, details: `${receipts[6].voucherNo} — بالريال السعودي`, device: 'Windows' },
@@ -228,6 +279,9 @@ export function seedDB(): DB {
       autoLockMinutes: 5,
       autoPostOnPricing: true,
       baseCurrency: 'YER',
+      mainWarehouseId: WH_MAIN,
+      defaultShelfLifeDays: 180,
+      itemShelfLife: { 'أخطبوط OC': 45, 'تبانة FT': 60, 'ساردين WS': 45 },
     },
     lists: {
       items: ['تبانة FT', 'سيوف A+', 'ساردين WS', 'باغة IM', 'كمل CA', 'أخطبوط OC', 'طبوب CM', 'ابوعيون A3', 'باعكيم T.S', 'حبار', 'جمبري', 'ثمد', 'ديل', 'كنعد'],
@@ -237,6 +291,17 @@ export function seedDB(): DB {
       uoms: ['كغ'],
     },
     parties, receipts, packagings, issuances, accounts, journals, expenses,
+    branches: [
+      { id: 'br_main', name: 'المقر الرئيسي — المكلا', code: 'MUK', address: 'المكلا — حضرموت', phone: '967700000000', active: true, isMain: true },
+      { id: 'br_aden', name: 'فرع عدن', code: 'ADE', address: 'عدن — المعلا', phone: '967700111111', active: true, isMain: false },
+    ],
+    warehouses: [
+      { id: WH_MAIN, name: 'مخزن التغليف والصرف الرئيسي', code: 'WH-MUK-01', branchId: 'br_main', location: 'المكلا — المنطقة الصناعية', active: true },
+      { id: WH_COLD, name: 'ثلاجة الطازج والمخزن الخام', code: 'WH-MUK-02', branchId: 'br_main', location: 'المكلا — ميناء الاصطياد', active: true },
+      { id: WH_ADEN, name: 'مخزن عدن', code: 'WH-ADE-01', branchId: 'br_aden', location: 'عدن — المعلا', active: true },
+    ],
+    transfers, stockCounts: stockCountsSeed, stockAdjustments: [], minStocks: minStocksSeed,
+    periodLocks: periodLocksSeed, bankRecs: bankRecsSeed,
     rates: [
       { code: 'YER', name: 'ريال يمني', symbol: 'YER', rateToBase: 1, date: d(90) },
       { code: 'USD', name: 'دولار أمريكي', symbol: '$', rateToBase: 1580, date: d(30) },
@@ -245,6 +310,6 @@ export function seedDB(): DB {
       { code: 'SAR', name: 'ريال سعودي', symbol: 'SAR', rateToBase: 428, date: d(2) },
     ],
     audit,
-    counters: { receipt: 1018, packaging: 2016, issuance: 3012, journal: 4100 + journals.length },
+    counters: { receipt: 1018, packaging: 2016, issuance: 3012, journal: 4100 + journals.length, transfer: 5002, count: 7001, bankrec: 9001 },
   };
 }

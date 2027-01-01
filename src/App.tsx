@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle, Bell, BookOpen, Boxes, CheckCircle2, Coins, FileBarChart, Home, Info, Landmark,
-  Lock, LogOut, Menu, PackageCheck, ReceiptText, Settings as SettingsIcon, Truck, Wallet, X,
+  AlertCircle, ArrowLeftRight, Bell, BookOpen, Boxes, CalendarClock, CheckCircle2, ClipboardCheck,
+  Coins, FileBarChart, Home, Info, Landmark, Lock, LogOut, Menu, PackageCheck, ReceiptText,
+  Settings as SettingsIcon, Truck, Wallet, Warehouse, X,
 } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
-import { can, computeAlerts, ROLE_NAMES } from './lib';
+import { activeWarehouses, can, computeAlerts, ROLE_NAMES, warehouseName } from './lib';
 import { LoginScreen, LockScreen } from './screens/Auth';
 import Dashboard from './screens/Dashboard';
 import { IssuanceScreen, PackagingScreen, ReceiptsScreen, SummaryScreen } from './screens/Warehouse';
 import { ChartScreen, CurrenciesScreen, ExpensesScreen, JournalsScreen, ReportsScreen } from './screens/Accounting';
 import SettingsScreen from './screens/Settings';
+import { InventoryScreen, TransfersScreen } from './screens/Operations';
+import { BankRecScreen, PeriodsScreen } from './screens/AccountingOps';
 import type { RouteParam, ScreenId } from './types';
 
 interface NavItem { id: ScreenId; label: string; icon: React.ReactNode; show: (role: string) => boolean }
@@ -24,6 +27,8 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
     { id: 'packaging', label: 'التغليف والمطابقة', icon: <PackageCheck size={19} />, show: ALL },
     { id: 'issuance', label: 'الصرف', icon: <Truck size={19} />, show: ALL },
     { id: 'summary', label: 'الخلاصة والأرصدة', icon: <Boxes size={19} />, show: ALL },
+    { id: 'transfers', label: 'التحويلات المخزنية', icon: <ArrowLeftRight size={19} />, show: ALL },
+    { id: 'inventory', label: 'الجرد الفعلي', icon: <ClipboardCheck size={19} />, show: ALL },
   ] },
   { title: 'القسم المحاسبي', items: [
     { id: 'journals', label: 'القيود والفواتير', icon: <BookOpen size={19} />, show: (r) => can(r as never, 'accounting.create') || can(r as never, 'reports.view') },
@@ -31,6 +36,8 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
     { id: 'expenses', label: 'المصروفات التشغيلية', icon: <Wallet size={19} />, show: (r) => can(r as never, 'accounting.create') },
     { id: 'reports', label: 'التقارير المالية', icon: <FileBarChart size={19} />, show: (r) => can(r as never, 'reports.view') },
     { id: 'currencies', label: 'العملات وأسعار الصرف', icon: <Coins size={19} />, show: (r) => can(r as never, 'accounting.create') || can(r as never, 'settings.manage') },
+    { id: 'bankrec', label: 'المطابقة البنكية', icon: <Landmark size={19} />, show: (r) => can(r as never, 'accounting.create') || can(r as never, 'reports.view') },
+    { id: 'periods', label: 'إقفال الفترات', icon: <CalendarClock size={19} />, show: (r) => can(r as never, 'accounting.post') || can(r as never, 'settings.manage') || can(r as never, 'reports.view') },
   ] },
   { title: 'الإدارة', items: [
     { id: 'settings', label: 'الإعدادات والقوائم', icon: <SettingsIcon size={19} />, show: ALL },
@@ -53,7 +60,7 @@ function Toasts() {
 }
 
 function Shell() {
-  const { db, currentUser, setSessionUser, update, lastSync, toasts } = useStore();
+  const { db, currentUser, setSessionUser, update, lastSync, toasts, activeWarehouseId, setActiveWarehouseId } = useStore();
   const [screen, setScreen] = useState<ScreenId>('dashboard');
   const [param, setParam] = useState<RouteParam | undefined>(undefined);
   const [locked, setLocked] = useState(false);
@@ -149,11 +156,15 @@ function Shell() {
       case 'packaging': return <PackagingScreen routeParam={param} />;
       case 'issuance': return <IssuanceScreen routeParam={param} />;
       case 'summary': return <SummaryScreen routeParam={param} />;
+      case 'transfers': return <TransfersScreen routeParam={param} />;
+      case 'inventory': return <InventoryScreen />;
       case 'journals': return <JournalsScreen routeParam={param} />;
       case 'chart': return <ChartScreen />;
       case 'expenses': return <ExpensesScreen />;
       case 'reports': return <ReportsScreen routeParam={param} />;
       case 'currencies': return <CurrenciesScreen />;
+      case 'periods': return <PeriodsScreen />;
+      case 'bankrec': return <BankRecScreen />;
       case 'settings': return <SettingsScreen routeParam={param} />;
       default: return <Dashboard navigate={navigate} />;
     }
@@ -199,6 +210,21 @@ function Shell() {
             </span>
           </div>
           <div className="topbar-spacer" />
+          {currentUser.warehouseId ? (
+            <span className="sync-pill" title="مخزنك المخصص"><Warehouse size={14} /> {warehouseName(db, currentUser.warehouseId)}</span>
+          ) : (
+            <select
+              className="inp sink-hide-m"
+              style={{ width: 'auto', maxWidth: 230, padding: '7px 10px', fontSize: 12.5, fontWeight: 800, borderRadius: 99 }}
+              value={activeWarehouseId} onChange={(e) => setActiveWarehouseId(e.target.value)}
+              title="سياق المخزن الحالي — يفلتر الاستلام والتغليف والصرف والخلاصة واللوحة"
+            >
+              <option value="all">🏢 كل المخازن والفروع</option>
+              {activeWarehouses(db).map((w) => (
+                <option key={w.id} value={w.id}>{w.name} — {db.branches.find((b) => b.id === w.branchId)?.name ?? ''}</option>
+              ))}
+            </select>
+          )}
           <span className="sync-pill sink-hide-m"><span className="sync-dot" /> مزمن لحظياً · {new Date(lastSync).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
 
           <div className="bell-wrap">

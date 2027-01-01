@@ -633,3 +633,4 @@ table.data tfoot td { background: #e8f3f4; font-weight: 900; border-top: 2px sol
 .text-center { text-align: center; }
 .w-full { width: 100%; }
 .badge-purple { background: #ede9fe; color: #5b21b6; }
+.badge-gold { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; }

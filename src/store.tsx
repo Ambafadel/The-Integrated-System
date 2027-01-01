@@ -1,10 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { DB, User } from './types';
-import { seedDB } from './seed';
+import { seedDB, WH_MAIN } from './seed';
 import { deviceName, uid } from './lib';
 
 const DB_KEY = 'ti.db.v1';
 const SESSION_KEY = 'ti.session.v1';
+const WH_KEY = 'ti.wh.v1';
 const CHANNEL = 'integrated-system-sync';
 const TAB_ID = uid('tab');
 
@@ -16,6 +17,8 @@ interface StoreCtx {
   db: DB;
   currentUser: User | null;
   setSessionUser: (id: string | null) => void;
+  activeWarehouseId: string; // 'all' أو معرّف مخزن (يُلغى عند تعيين مخزن للمستخدم)
+  setActiveWarehouseId: (id: string) => void;
   update: (recipe: (draft: DB) => void, audit?: AuditInfo) => void;
   replaceDB: (next: DB) => void;
   resetDemo: () => void;
@@ -28,12 +31,43 @@ interface StoreCtx {
 const Ctx = createContext<StoreCtx>(null!);
 export const useStore = () => useContext(Ctx);
 
+
+/** ترقية قاعدة بيانات قديمة (قبل إضافة الفروع/الجرد/الإقفال/المطابقة) دون فقدان أي بيانات */
+export function migrateDB(db: DB): DB {
+  db.branches ??= [
+    { id: 'br_main', name: 'المقر الرئيسي — المكلا', code: 'MUK', address: 'المكلا — حضرموت', phone: '', active: true, isMain: true },
+  ];
+  db.warehouses ??= [
+    { id: WH_MAIN, name: 'مخزن التغليف والصرف الرئيسي', code: 'WH-MUK-01', branchId: 'br_main', location: '', active: true },
+  ];
+  db.transfers ??= [];
+  db.stockCounts ??= [];
+  db.stockAdjustments ??= [];
+  db.minStocks ??= [];
+  db.periodLocks ??= [];
+  db.bankRecs ??= [];
+  db.settings.mainWarehouseId ||= db.warehouses[0]?.id ?? WH_MAIN;
+  db.settings.defaultShelfLifeDays ??= 180;
+  db.settings.itemShelfLife ??= {};
+  db.counters.transfer ??= 5000;
+  db.counters.count ??= 7000;
+  db.counters.bankrec ??= 9000;
+  if (!db.accounts.some((a) => a.code === '4300')) db.accounts.push({ id: 'acc_other_rev', code: '4300', name: 'إيرادات أخرى وفروقات جرد وبنوك', type: 'revenue', parentId: 'acc_rev' });
+  if (!db.accounts.some((a) => a.code === '5300')) db.accounts.push({ id: 'acc_inv_loss', code: '5300', name: 'خسائر وفروقات الجرد', type: 'expense', parentId: 'acc_exp' });
+  const mainWh = db.settings.mainWarehouseId || WH_MAIN;
+  for (const r of db.receipts) r.warehouseId ||= mainWh;
+  for (const pk of db.packagings) pk.warehouseId ||= mainWh;
+  for (const i of db.issuances) i.warehouseId ||= mainWh;
+  for (const u of db.users) u.warehouseId ??= '';
+  return db;
+}
+
 function loadDB(): DB {
   try {
     const raw = localStorage.getItem(DB_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as DB;
-      if (parsed && Array.isArray(parsed.users) && parsed.version === 1) return parsed;
+      if (parsed && Array.isArray(parsed.users) && parsed.version === 1) return migrateDB(parsed);
     }
   } catch { /* بيانات تالفة — إعادة بذر */ }
   const seeded = seedDB();
@@ -46,12 +80,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [sessionUserId, setSessionUserId] = useState<string | null>(() => {
     try { return localStorage.getItem(SESSION_KEY); } catch { return null; }
   });
+  const [rawActiveWh, setRawActiveWh] = useState<string>(() => {
+    try { return localStorage.getItem(WH_KEY) || 'all'; } catch { return 'all'; }
+  });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [lastSync, setLastSync] = useState<string>(new Date().toISOString());
   const skipNextSave = useRef(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   const currentUser = db.users.find((u) => u.id === sessionUserId && u.active) ?? null;
+  const activeWarehouseId = currentUser?.warehouseId || rawActiveWh || 'all';
+  const setActiveWarehouseId = useCallback((id: string) => {
+    setRawActiveWh(id);
+    try { localStorage.setItem(WH_KEY, id); } catch { /* تجاهل */ }
+  }, []);
 
   const toast = useCallback((text: string, kind: Toast['kind'] = 'success') => {
     const id = uid('t');
@@ -133,6 +175,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     toast('تمت إعادة تعيين البيانات التجريبية');
   }, [toast]);
 
-  const value: StoreCtx = { db, currentUser, setSessionUser, update, replaceDB, resetDemo, lastSync, toasts, toast, dismissToast };
+  const value: StoreCtx = { db, currentUser, setSessionUser, activeWarehouseId, setActiveWarehouseId, update, replaceDB, resetDemo, lastSync, toasts, toast, dismissToast };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

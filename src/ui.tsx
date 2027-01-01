@@ -128,7 +128,7 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
 }
 
 /* ---------- شارات ---------- */
-export function Badge({ tone = 'gray', children }: { tone?: 'gray' | 'green' | 'amber' | 'red' | 'blue' | 'teal'; children: React.ReactNode }) {
+export function Badge({ tone = 'gray', children }: { tone?: 'gray' | 'green' | 'amber' | 'red' | 'blue' | 'teal' | 'gold' | 'purple'; children: React.ReactNode }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
 

@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../store';
 import {
-  accountBalance, can, exportExcel, fmtDateShort, fmtKg, fmtNum, money, partyName, printSheet,
+  accountBalance, can, exportExcel, fmtDateShort, fmtKg, fmtNum, isLocked, money, partyName, printSheet,
   toBase, todayISO, TYPE_NAMES, uid,
 } from '../lib';
 import { AttachmentsInput, Badge, ComboSelect, ConfirmDialog, EmptyState, Field, Modal, PageHeader, PartySelect, SearchBox } from '../ui';
@@ -112,6 +112,7 @@ export function JournalsScreen({ routeParam }: { routeParam?: RouteParam }) {
   const save = () => {
     if (!form.description.trim()) { toast('أدخل بيان القيد', 'error'); return; }
     if (!balanced) { toast('القيد يجب أن يكون متوازناً: مجموع المدين = مجموع الدائن، مع اختيار حساب لكل سطر', 'error'); return; }
+    if (isLocked(db, form.date) || (editing && isLocked(db, editing.date))) { toast('الفترة المحاسبية مقفلة — لا يمكن إنشاء أو تعديل قيود في فترة مقفلة', 'error'); return; }
     update((draft) => {
       if (editing) {
         draft.journals = draft.journals.map((j) => (j.id === editing.id ? { ...j, ...form, lines: form.lines.map((l) => ({ ...l, debit: Number(l.debit), credit: Number(l.credit) })) } : j));
@@ -130,6 +131,7 @@ export function JournalsScreen({ routeParam }: { routeParam?: RouteParam }) {
 
   const doDelete = () => {
     if (!toDelete) return;
+    if (isLocked(db, toDelete.date)) { toast('لا يمكن حذف قيد من فترة محاسبية مقفلة', 'error'); return; }
     update((draft) => {
       const j = draft.journals.find((x) => x.id === toDelete.id);
       if (j) cleanupLinked(draft, j);
@@ -208,6 +210,7 @@ export function JournalsScreen({ routeParam }: { routeParam?: RouteParam }) {
       )}
 
       <Modal open={modalOpen} title={editing ? `تعديل قيد ${editing.ref}` : 'قيد يومية يدوي جديد'} subtitle="قيد مزدوج متوازن — جميع المبالغ بالريال اليمني" onClose={() => setModalOpen(false)} wide>
+        {isLocked(db, form.date) && <div className="callout callout-danger"><Lock size={16} /><span>الفترة المحاسبية لهذا التاريخ <b>مقفلة</b> — لا يمكن حفظ قيود فيها.</span></div>}
         <div className="form-grid" style={{ marginBottom: 16 }}>
           <Field label="التاريخ"><input type="date" className="inp" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
           <Field label="النوع">
@@ -419,6 +422,7 @@ export function ExpensesScreen() {
 
   const save = () => {
     if (!form.description?.trim() || !(Number(form.amount) > 0)) { toast('أدخل الوصف والمبلغ', 'error'); return; }
+    if (isLocked(db, form.date ?? '') || (editing && isLocked(db, editing.date))) { toast('الفترة المحاسبية مقفلة — لا يمكن تسجيل مصروف فيها', 'error'); return; }
     update((draft) => {
       const base = Math.round(toBase(draft, Number(form.amount), form.currency ?? 'YER', form.date ?? todayISO()));
       if (editing?.journalId) draft.journals = draft.journals.filter((j) => j.id !== editing.journalId);
@@ -449,6 +453,7 @@ export function ExpensesScreen() {
 
   const doDelete = () => {
     if (!toDelete) return;
+    if (isLocked(db, toDelete.date)) { toast('لا يمكن حذف مصروف من فترة محاسبية مقفلة', 'error'); return; }
     update((draft) => {
       if (toDelete.journalId) draft.journals = draft.journals.filter((j) => j.id !== toDelete.journalId);
       draft.expenses = draft.expenses.filter((e) => e.id !== toDelete.id);
@@ -806,6 +811,7 @@ export function CurrenciesScreen() {
 
   const save = () => {
     if (!form.code.trim() || !(Number(form.rateToBase) > 0)) { toast('أدخل رمز العملة وسعر الصرف', 'error'); return; }
+    if (isLocked(db, form.date)) { toast('لا يمكن تعديل أسعار صرف فترة محاسبية مقفلة', 'error'); return; }
     const name = form.name.trim() || form.code;
     update((draft) => {
       const key = (r: DB['rates'][0]) => r.code + r.date;
@@ -818,6 +824,8 @@ export function CurrenciesScreen() {
   };
 
   const doDelete = () => {
+    const rate = db.rates.find((r) => r.code + r.date === toDelete);
+    if (rate && isLocked(db, rate.date)) { toast('لا يمكن حذف سعر صرف من فترة مقفلة', 'error'); setToDelete(null); return; }
     update((draft) => { draft.rates = draft.rates.filter((r) => r.code + r.date !== toDelete); }, { action: 'حذف سعر صرف', entity: 'عملة', entityId: toDelete ?? '' });
     toast('تم حذف سعر الصرف');
     setToDelete(null);
