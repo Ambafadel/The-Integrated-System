@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen, Camera, CircleCheck, Coins, FileSpreadsheet, FileText, Landmark, Lock, MessageCircle,
+  AlertTriangle, BookOpen, Camera, CircleCheck, Coins, FileSpreadsheet, FileText, Landmark, Lock, MessageCircle,
   Pencil, Plus, Scale, Trash2, TrendingDown, TrendingUp, Wallet,
 } from 'lucide-react';
 import { useStore } from '../store';
@@ -152,7 +152,7 @@ export function JournalsScreen({ routeParam }: { routeParam?: RouteParam }) {
         subtitle="قيود مزدوجة متوازنة — آلية من المخازن أو يدوية مع إرفاق صور المستندات"
         actions={canCreate ? <button className="btn btn-primary" onClick={openCreate}><Plus size={17} /> قيد يومية جديد</button> : undefined}
       />
-      {unbalanced && <div className="callout callout-danger"><span>⚠ توجد قيود غير متوازنة في الدفاتر — راجع ميزان المراجعة فوراً.</span></div>}
+      {unbalanced && <div className="callout callout-danger"><AlertTriangle size={16} /><span>توجد قيود غير متوازنة في الدفاتر — راجع ميزان المراجعة فوراً.</span></div>}
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))' }}>
         <div className="kpi-card"><div className="kpi-icon tone-navy-bg"><BookOpen size={20} /></div><div className="kpi-value">{fmtNum(db.journals.length)}</div><div className="kpi-label">قيداً في الدفاتر</div></div>
         <div className="kpi-card"><div className="kpi-icon tone-teal-bg"><Wallet size={20} /></div><div className="kpi-value">{money(totalDebit)}</div><div className="kpi-label">إجمالي المدين (ريال) — المعروض</div></div>
@@ -700,7 +700,7 @@ export function ReportsScreen({ routeParam }: { routeParam?: RouteParam }) {
               <button className="btn btn-ghost btn-sm" onClick={() => exportExcel('ميزان المراجعة', ['الرمز', 'الحساب', 'التصنيف', 'مدين', 'دائن', 'الرصيد'], trial.rows.map((r) => [r.a.code, r.a.name, TYPE_NAMES[r.a.type], r.d, r.c, r.bal]))}><FileSpreadsheet size={14} /> Excel</button>
             </div>
           </div>
-          <Badge tone={Math.abs(trial.td - trial.tc) < 1 ? 'green' : 'red'}>{Math.abs(trial.td - trial.tc) < 1 ? '✓ الميزان متوازن' : `⚠ فرق ${money(Math.abs(trial.td - trial.tc))}`}</Badge>
+          <Badge tone={Math.abs(trial.td - trial.tc) < 1 ? 'green' : 'red'}>{Math.abs(trial.td - trial.tc) < 1 ? 'الميزان متوازن' : `فرق ${money(Math.abs(trial.td - trial.tc))}`}</Badge>
           <div className="table-wrap mt-14">
             <table className="data">
               <thead><tr><th>الرمز</th><th>الحساب</th><th>التصنيف</th><th>مجموع مدين</th><th>مجموع دائن</th><th>الرصيد</th></tr></thead>
@@ -747,7 +747,7 @@ export function ReportsScreen({ routeParam }: { routeParam?: RouteParam }) {
         <div className="report-box anim-rise">
           <div className="report-head">
             <h3>الميزانية العمومية</h3>
-            <Badge tone={balance.balanced ? 'green' : 'red'}>{balance.balanced ? '✓ الميزانية متوازنة' : '⚠ غير متوازنة — راجع القيود'}</Badge>
+            <Badge tone={balance.balanced ? 'green' : 'red'}>{balance.balanced ? 'الميزانية متوازنة' : 'غير متوازنة — راجع القيود'}</Badge>
           </div>
           <div className="grid-2">
             <div>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle, Boxes, Calculator, CircleCheck, Clock3, Download, FileSpreadsheet, Link2,
+  AlertTriangle, Boxes, Calculator, CheckCircle2, CircleCheck, Clock3, Download, FileSpreadsheet, Hourglass, Link2,
   Lock, Package, PackageCheck, Pencil, Plus, Printer, ReceiptText, Scale, Search, Send, Sparkles,
   Trash2, Truck, X,
 } from 'lucide-react';
@@ -62,9 +62,9 @@ declare module '../types' {
 }
 
 function StatusPill({ status }: { status: 'none' | 'partial' | 'full' }) {
-  if (status === 'full') return <Badge tone="green">✅ مُغلَّف بالكامل</Badge>;
-  if (status === 'partial') return <Badge tone="amber">⏳ مُغلَّف جزئياً</Badge>;
-  return <Badge tone="red">❌ لم يُغلَّف</Badge>;
+  if (status === 'full') return <Badge tone="green"><CheckCircle2 size={13} /> مُغلَّف بالكامل</Badge>;
+  if (status === 'partial') return <Badge tone="amber"><Hourglass size={13} /> مُغلَّف جزئياً</Badge>;
+  return <Badge tone="red"><AlertTriangle size={13} /> لم يُغلَّف</Badge>;
 }
 
 export function WarehouseSelect({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
@@ -206,9 +206,9 @@ export function ReceiptsScreen({ routeParam }: { routeParam?: RouteParam }) {
         <SearchBox value={search} onChange={setSearch} placeholder="بحث برقم السند، الصنف، المورد، المفتاح…" />
         <select className="inp filter-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
           <option value="all">كل الحالات</option>
-          <option value="none">❌ لم يُغلَّف</option>
-          <option value="partial">⏳ مُغلَّف جزئياً</option>
-          <option value="full">✅ مُغلَّف بالكامل</option>
+          <option value="none">لم يُغلَّف</option>
+          <option value="partial">مُغلَّف جزئياً</option>
+          <option value="full">مُغلَّف بالكامل</option>
           <option value="unpriced">بلا تسعير</option>
         </select>
         <span className="spacer" />
@@ -466,7 +466,7 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
                     <td><b>{p.item}</b> — {p.size} <span className="muted">({p.packaging})</span></td>
                     <td><span className="key-cell">{keyOf(p.item, p.size, p.packaging)}</span></td>
                     <td className="num">{fmtKg(p.qty)} كغ</td>
-                    <td>{sur > 0.001 ? <Badge tone="red">⚠ زيادة {fmtKg(sur)} كغ</Badge> : <Badge tone="green">✓ مطابق</Badge>}{p.overrideQty && <span className="small muted" style={{ display: 'block' }}>تجاوز مدير</span>}</td>
+                    <td>{sur > 0.001 ? <Badge tone="red"><AlertTriangle size={13} /> زيادة {fmtKg(sur)} كغ</Badge> : <Badge tone="green"><CheckCircle2 size={13} /> مطابق</Badge>}{p.overrideQty && <span className="small muted" style={{ display: 'block' }}>تجاوز مدير</span>}</td>
                     <td className="muted small">{p.notes || '—'}</td>
                     <td>
                       <div className="row-actions">
@@ -515,7 +515,7 @@ export function PackagingScreen({ routeParam }: { routeParam?: RouteParam }) {
                       <option key={rec.id} value={rec.id}>{rec.voucherNo} — {rec.item} {rec.size} ({fmtKg(rec.qty - (packedByReceipt.get(rec.id) ?? 0))} كغ متبقٍ)</option>
                     ))}
                   </select>
-                  {r && <Badge tone={mismatch ? 'red' : packed >= r.qty ? 'green' : packed > 0 ? 'amber' : 'blue'}>{mismatch ? '⚠ مفتاح مختلف' : `متبقٍ ${fmtKg(remain)} كغ`}</Badge>}
+                  {r && <Badge tone={mismatch ? 'red' : packed >= r.qty ? 'green' : packed > 0 ? 'amber' : 'blue'}>{mismatch ? 'مفتاح مختلف' : `متبقٍ ${fmtKg(remain)} كغ`}</Badge>}
                   <button type="button" className="icon-btn red" onClick={() => setForm({ ...form, receiptIds: form.receiptIds.filter((_, x) => x !== idx) })}><X size={15} /></button>
                 </div>
               );
@@ -694,7 +694,7 @@ export function IssuanceScreen({ routeParam }: { routeParam?: RouteParam }) {
                   <td>{fmtDateShort(x.date)}</td>
                   <td className="small">{warehouseName(db, x.warehouseId)}</td>
                   <td><b>{partyName(db, x.partyId)}</b><span className="small muted" style={{ display: 'block' }}>{x.destination}</span></td>
-                  <td><Badge tone={x.source === 'المغلف' ? 'teal' : 'amber'}>{x.source === 'المغلف' ? '📦 المغلف' : '🐟 الطازج'}</Badge>{x.overrideQty && <span className="small muted" style={{ display: 'block' }}>تجاوز مدير</span>}</td>
+                  <td><Badge tone={x.source === 'المغلف' ? 'teal' : 'amber'}>{x.source === 'المغلف' ? 'المغلف' : 'الطازج'}</Badge>{x.overrideQty && <span className="small muted" style={{ display: 'block' }}>تجاوز مدير</span>}</td>
                   <td><b>{x.item}</b> — {x.size} <span className="muted">({x.packaging})</span></td>
                   <td><span className="key-cell">{keyOf(x.item, x.size, x.packaging)}</span></td>
                   <td className="num">{fmtKg(x.qty)} كغ</td>
@@ -871,7 +871,7 @@ export function SummaryScreen({ routeParam }: { routeParam?: RouteParam }) {
                 <tr key={`${r.warehouseId}|${r.key}`}>
                   <td className="small"><b>{r.warehouseName}</b><span className="muted" style={{ display: 'block' }}>{r.branchName}</span></td>
                   <td><b>{r.item}</b></td><td>{r.size}</td><td>{r.packaging}</td>
-                  <td><span className="key-cell">{r.key}</span>{r.surplus > 0.001 && <span className="small down" style={{ display: 'block' }}>⚠ زيادة تغليف {fmtKg(r.surplus)}</span>}</td>
+                  <td><span className="key-cell">{r.key}</span>{r.surplus > 0.001 && <span className="small down" style={{ display: 'block' }}>زيادة تغليف {fmtKg(r.surplus)}</span>}</td>
                   <td className="num">{fmtKg(r.received)}</td>
                   <td className="num">{fmtKg(r.packed)}</td>
                   <td className="num muted">{fmtKg(r.issuedPacked)}</td>

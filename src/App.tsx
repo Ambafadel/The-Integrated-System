@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, ArrowLeftRight, Bell, BookOpen, Boxes, CalendarClock, CheckCircle2, ClipboardCheck,
-  Coins, FileBarChart, Home, Info, Landmark, Lock, LogOut, Menu, PackageCheck, ReceiptText,
+  Coins, Download, FileBarChart, Home, Info, Landmark, Lock, LogOut, Menu, PackageCheck, ReceiptText,
   Settings as SettingsIcon, Truck, Wallet, Warehouse, X,
 } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
@@ -68,6 +68,7 @@ function Shell() {
   const [bellOpen, setBellOpen] = useState(false);
   const [installEvt, setInstallEvt] = useState<Event | null>(null);
   const [recoveryDismissed, setRecoveryDismissed] = useState(false);
+  const [online, setOnline] = useState<boolean>(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
   const lastActiveRef = useRef<number>(Date.now());
   const hiddenAtRef = useRef<number | null>(null);
 
@@ -78,6 +79,14 @@ function Shell() {
     const onBefore = (e: Event) => { e.preventDefault(); setInstallEvt(e); };
     window.addEventListener('beforeinstallprompt', onBefore);
     return () => window.removeEventListener('beforeinstallprompt', onBefore);
+  }, []);
+
+  /* حالة الاتصال بالشبكة — التطبيق يعمل محلياً ويُظهر حالة الاتصال في الترويسة */
+  useEffect(() => {
+    const sync = () => setOnline(navigator.onLine !== false);
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    return () => { window.removeEventListener('online', sync); window.removeEventListener('offline', sync); };
   }, []);
 
   /* القفل التلقائي */
@@ -185,7 +194,7 @@ function Shell() {
         <div className="sidebar-foot">
           {installEvt && (
             <button className="btn btn-gold btn-sm w-full mb-14" onClick={() => { (installEvt as unknown as { prompt: () => void }).prompt(); }}>
-              📲 تثبيت التطبيق على الجهاز
+              <Download size={15} /> تثبيت التطبيق على الجهاز
             </button>
           )}
           <div className="user-chip">
@@ -226,7 +235,9 @@ function Shell() {
               ))}
             </select>
           )}
-          <span className="sync-pill sink-hide-m"><span className="sync-dot" /> مزمن لحظياً · {new Date(lastSync).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span>
+          <span className={`sync-pill sink-hide-m ${online ? '' : 'offline'}`} title={online ? 'جميع التعديلات محفوظة ومتزامنة لحظياً بين نوافذ هذا الجهاز' : 'لا يوجد اتصال بالشبكة — التعديلات تُحفظ محلياً وتُزامن عند عودة الاتصال'}>
+            <span className="sync-dot" /> {online ? 'مُزامن لحظياً' : 'يعمل دون اتصال'} · {new Date(lastSync).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
+          </span>
 
           <div className="bell-wrap">
             <button className={`bell-btn ${alerts.length ? 'has-alerts' : ''}`} onClick={() => setBellOpen((o) => !o)} aria-label="التنبيهات">
@@ -238,11 +249,11 @@ function Shell() {
                 <div style={{ position: 'fixed', inset: 0, zIndex: 55 }} onClick={() => setBellOpen(false)} />
                 <div className="bell-drop" style={{ zIndex: 60 }}>
                   <div className="bell-drop-head">
-                    <span>🔔 التنبيهات ({alerts.length})</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><Bell size={16} /> التنبيهات ({alerts.length})</span>
                     <button className="btn btn-ghost btn-sm" onClick={() => navigate('dashboard')}>لوحة التحكم</button>
                   </div>
                   <div style={{ maxHeight: 380, overflowY: 'auto' }}>
-                    {alerts.length === 0 && <p className="text-center muted small" style={{ padding: 22 }}>لا تنبيهات حالياً 🎉</p>}
+                    {alerts.length === 0 && <p className="text-center muted small" style={{ padding: 22 }}>لا توجد تنبيهات حالياً — كل الأرصدة والدفعات سليمة</p>}
                     {alerts.slice(0, 12).map((a) => (
                       <button key={a.id} className="bell-item" onClick={() => navigate(a.screen, { search: a.search, highlightId: a.highlightId })}>
                         <span className={`sev sev-${a.severity}`} />

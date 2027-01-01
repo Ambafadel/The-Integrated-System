@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
-  CalendarClock, CircleCheck, FileText, Landmark, Lock, LockOpen, Plus, Scale, Trash2, Wallet,
+  CalendarClock, CircleCheck, FileText, Hourglass, Landmark, Lock, LockOpen, Plus, Scale, Trash2, Wallet,
 } from 'lucide-react';
 import { useStore } from '../store';
 import {
@@ -325,7 +325,7 @@ export function BankRecScreen() {
                     <td className="num">{money(r.statementEndingBalance)}</td>
                     <td className="num">{money(c.bookEnding)}</td>
                     <td><Badge tone={Math.abs(c.diff) < 0.5 ? 'green' : 'amber'}>{money(c.diff)} ريال</Badge></td>
-                    <td>{r.status === 'reconciled' ? <Badge tone="green">✓ معتمَدة</Badge> : <Badge tone="amber">⏳ مسودة</Badge>}</td>
+                    <td>{r.status === 'reconciled' ? <Badge tone="green"><CircleCheck size={13} /> معتمَدة</Badge> : <Badge tone="amber"><Hourglass size={13} /> مسودة</Badge>}</td>
                     <td>
                       <div className="row-actions">
                         <button className="icon-btn" title="فتح تفاصيل المطابقة" onClick={() => setSelectedId(r.id)}><Scale size={15} /></button>

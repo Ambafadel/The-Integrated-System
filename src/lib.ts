@@ -503,25 +503,57 @@ export function exportExcel(title: string, headers: string[], rows: (string | nu
 const esc = (s: unknown) =>
   String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/* هوية المنشأة المستخدمة في كل التقارير المطبوعة/المصدَّرة PDF */
+export interface PrintBrand { name: string; description: string; phone: string; address: string; logo?: string; systemName?: string }
+let PRINT_BRAND: PrintBrand = {
+  name: 'شركة لؤلؤة المهرة للمنتجات البحرية', description: '', phone: '', address: '',
+  systemName: 'النظام المتكامل — عمار بافضل',
+};
+export function setPrintBrand(brand: PrintBrand) { PRINT_BRAND = { ...PRINT_BRAND, ...brand }; }
+export const getPrintBrand = () => PRINT_BRAND;
+
 export function printSheet(title: string, subtitle: string, headers: string[], rows: (string | number)[][], totals?: (string | number)[]) {
   const w = window.open('', '_blank', 'width=1000,height=750');
   if (!w) return;
+  const brand = PRINT_BRAND;
   const th = headers.map((h) => `<th>${esc(h)}</th>`).join('');
   const trs = rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('');
   const tfoot = totals ? `<tfoot><tr>${totals.map((c) => `<td><b>${esc(c)}</b></td>`).join('')}</tr></tfoot>` : '';
-  w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${esc(title)}</title>
+  const contact = [brand.phone && `هاتف: ${brand.phone}`, brand.address].filter(Boolean).map(esc).join(' &nbsp;•&nbsp; ');
+  w.document.write(`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${esc(title)} — ${esc(brand.name)}</title>
   <style>
-    body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;margin:28px;color:#0b2b3a}
-    h1{font-size:20px;margin:0 0 4px} .sub{color:#567;margin-bottom:16px;font-size:13px}
-    table{width:100%;border-collapse:collapse;font-size:13px}
-    th{background:#07293a;color:#fff;padding:8px;border:1px solid #355} td{padding:7px 8px;border:1px solid #ccd6da;text-align:right}
+    @page { margin: 14mm 10mm; }
+    body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;margin:26px;color:#0b2b3a}
+    .brand{display:flex;align-items:center;gap:14px;border-bottom:3px solid #07293a;padding-bottom:12px;margin-bottom:16px}
+    .brand-logo{width:64px;height:64px;border-radius:14px;background:#fff;border:1px solid #d6e3e8;overflow:hidden;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+    .brand-logo img{width:100%;height:100%;object-fit:contain}
+    .brand-name{font-size:18px;font-weight:800;line-height:1.3}
+    .brand-desc{font-size:12px;color:#567;margin-top:2px}
+    .brand-contact{font-size:11.5px;color:#567;margin-top:3px}
+    .brand-sys{margin-inline-start:auto;text-align:left;font-size:11.5px;color:#8a9aa4}
+    .brand-sys b{display:block;font-size:13px;color:#b3122e;font-family:'Amiri','Segoe UI',serif}
+    h1{font-size:19px;margin:0 0 4px} .sub{color:#567;margin-bottom:16px;font-size:12.5px}
+    table{width:100%;border-collapse:collapse;font-size:12.5px}
+    th{background:#07293a;color:#fff;padding:8px;border:1px solid #355;text-align:right} td{padding:7px 8px;border:1px solid #ccd6da;text-align:right}
     tr:nth-child(even) td{background:#f2f7f8} tfoot td{background:#e6f2f2}
-    .sig{margin-top:44px;display:flex;gap:60px;font-size:13px;color:#345}
-    @media print{body{margin:12px}}
+    .sig{margin-top:46px;display:flex;justify-content:space-between;gap:40px;font-size:12.5px;color:#345;flex-wrap:wrap}
+    .sig span{min-width:180px}
+    .foot{margin-top:18px;font-size:10.5px;color:#9aa9b2;text-align:center}
+    @media print{body{margin:0}}
   </style></head><body>
+    <div class="brand">
+      ${brand.logo ? `<div class="brand-logo"><img src="${esc(brand.logo)}" alt=""></div>` : ''}
+      <div>
+        <div class="brand-name">${esc(brand.name)}</div>
+        ${brand.description ? `<div class="brand-desc">${esc(brand.description)}</div>` : ''}
+        ${contact ? `<div class="brand-contact">${contact}</div>` : ''}
+      </div>
+      <div class="brand-sys"><b>${esc(brand.systemName ?? 'النظام المتكامل')}</b>نظام مخزني ومحاسبي متكامل</div>
+    </div>
     <h1>${esc(title)}</h1><div class="sub">${esc(subtitle)} &nbsp;|&nbsp; ${esc(fmtDate(todayISO()))}</div>
     <table><thead><tr>${th}</tr></thead><tbody>${trs}</tbody>${tfoot}</table>
-    <div class="sig"><span>النظام المتكامل — عمار بافضل</span><span>التوقيع: ........................</span></div>
+    <div class="sig"><span>إعداد: ........................</span><span>المراجعة: ........................</span><span>التوقيع/الاعتماد: ........................</span></div>
+    <div class="foot">طُبع من ${esc(brand.systemName ?? 'النظام المتكامل')} — ${esc(new Date().toLocaleString('ar-EG'))} — ${esc(subtitle)}</div>
     <script>window.onload=()=>window.print()<\/script>
   </body></html>`);
   w.document.close();

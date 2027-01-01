@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { DB, User } from './types';
 import { seedDB, WH_MAIN } from './seed';
-import { checkDBIntegrity, deviceName, repairDB, uid, validateDBShape } from './lib';
+import { checkDBIntegrity, deviceName, repairDB, setPrintBrand, uid, validateDBShape } from './lib';
 
 const DB_KEY = 'ti.db.v1';
 const SESSION_KEY = 'ti.session.v1';
@@ -349,6 +349,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       : null),
     [boot]
   );
+
+  /** هوية المنشأة في التقارير المطبوعة (PDF) تتحدث فوراً مع الإعدادات */
+  useEffect(() => {
+    setPrintBrand({
+      name: db.settings.establishmentName || 'المنشأة',
+      description: db.settings.description || '',
+      phone: db.settings.phone || '',
+      address: db.settings.address || '',
+      logo: db.settings.logoDataUrl || 'icons/icon-512.png',
+    });
+  }, [db.settings.establishmentName, db.settings.description, db.settings.phone, db.settings.address, db.settings.logoDataUrl]);
 
   /** فحص سلامة البيانات في وضع التطوير فقط — طباعة تحذيرية للمطور */
   useEffect(() => {
