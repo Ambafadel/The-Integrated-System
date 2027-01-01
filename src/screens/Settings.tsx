@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle, Building2, Camera, Check, Download, FileSpreadsheet, Fingerprint, KeyRound, ListChecks,
-  Lock, Pencil, Plus, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload, Users, Warehouse, X,
+  AlertTriangle, Building2, Camera, Check, CloudOff, CloudUpload, Download, FileSpreadsheet, Fingerprint, KeyRound,
+  ListChecks, Lock, Pencil, Plus, RefreshCw, RotateCcw, ShieldCheck, Smartphone, Trash2, Upload, Users, Warehouse, Wifi, WifiOff, X,
 } from 'lucide-react';
 import { useStore } from '../store';
 import {
@@ -10,12 +10,13 @@ import {
 } from '../lib';
 import { Badge, ComboSelect, ConfirmDialog, EmptyState, Field, Modal, PageHeader } from '../ui';
 import { biometricEnroll, webAuthnSupported } from './Auth';
-import type { DB, Party, RoleId, RouteParam, User } from '../types';
+import type { DB, Party, RoleId, RouteParam, ScreenId, User } from '../types';
 
 type Tab = 'establishment' | 'parties' | 'branches' | 'users' | 'security' | 'audit' | 'backup';
 
-export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam }) {
-  const { db, update, toast, currentUser, replaceDB, importBackup, recovered, resetDemo, lastSync } = useStore();
+export default function SettingsScreen({ routeParam, navigate }: { routeParam?: RouteParam; navigate?: (s: ScreenId, p?: RouteParam) => void }) {
+  const { db, update, toast, currentUser, replaceDB, importBackup, recovered, resetDemo, lastSync,
+    online, pending, pendingSizeKB, syncing, lastQueuePush, cloudUrl, syncNow, discardPending } = useStore();
   const [tab, setTab] = useState<Tab>((routeParam?.settingsTab as Tab) || 'establishment');
   useEffect(() => { if (routeParam?.settingsTab) setTab(routeParam.settingsTab as Tab); }, [routeParam?.settingsTab]);
 
@@ -264,6 +265,11 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
   };
   const runImport = async (f: File | undefined, mode: 'merge' | 'replace') => {
     if (!f) return;
+    if (/\.(xlsx|xls|csv)$/i.test(f.name)) {
+      toast('هذا ملف إكسل — استخدم شاشة «استيراد من إكسل» بدلاً من النسخة الاحتياطية', 'error');
+      setImportReport({ ok: false, mode: 'ملف إكسل', message: 'ملفات Excel تُستورد من شاشة «استيراد من إكسل» (البيانات → استيراد من إكسل) لأنها تحتاج معاينة وربط أعمدة قبل الحفظ.' });
+      return;
+    }
     try {
       const text = await f.text();
       let parsed: unknown;
@@ -671,8 +677,61 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
               )}
               <p className="small muted mt-14">حجم البيانات الحالية تقريباً: {fmtNum(Math.round(JSON.stringify(db).length / 1024))} كيلوبايت — آخر مزامنة: {new Date(lastSync).toLocaleTimeString('ar-EG')}</p>
               <p className="small muted mt-8">الدمج الآمن يضيف السجلات الجديدة فقط ويعتمد المعرّفات وعدم تكرار أرقام السندات، ولا يضيف مستخدمين من ملفات خارجية (تُضاف يدوياً بصلاحية المدير العام).</p>
+              <div className="flex gap-8 mt-14" style={{ flexWrap: 'wrap' }}>
+                <button className="btn btn-ghost btn-sm" onClick={() => navigate?.('import')}>
+                  <FileSpreadsheet size={14} /> استيراد سندات من ملف إكسل
+                </button>
+              </div>
             </div>
             <div className="list-manager">
+              <div className="card">
+                <div className="card-title">{online ? <Wifi size={18} /> : <WifiOff size={18} />} حالة المزامنة ووضع عدم الاتصال</div>
+                <div className="sync-grid mb-14">
+                  <div className="sync-mini">
+                    <b style={{ color: online ? '#047857' : '#b45309' }}>{online ? 'متصل' : 'دون اتصال'}</b>
+                    <span>حالة الشبكة الحالية</span>
+                  </div>
+                  <div className="sync-mini">
+                    <b>{pending?.count ?? 0}</b>
+                    <span>تعديل بانتظار المزامنة</span>
+                  </div>
+                  <div className="sync-mini">
+                    <b>{pendingSizeKB ? `≈ ${fmtNum(pendingSizeKB)} ك.ب` : '—'}</b>
+                    <span>حجم الحزمة المعلّقة</span>
+                  </div>
+                  <div className="sync-mini">
+                    <b>{cloudUrl ? 'مربوط' : 'محلي فقط'}</b>
+                    <span>الخادم السحابي (VITE_SYNC_URL)</span>
+                  </div>
+                </div>
+                {pending && pending.count > 0 && (
+                  <div className="callout callout-warn" style={{ alignItems: 'flex-start' }}>
+                    <CloudUpload size={17} />
+                    <span style={{ flex: 1 }}>
+                      <b>{pending.count} عملية محفوظة محلياً</b> من {new Date(pending.firstTs).toLocaleString('ar-EG')} حتى {new Date(pending.lastTs).toLocaleString('ar-EG')} على جهاز «{pending.device}».
+                      <span className="small" style={{ display: 'block', marginTop: 4 }}>
+                        {online
+                          ? (cloudUrl ? 'الاتصال متاح — اضغط «مزامنة الآن» لرفع الحزمة.' : 'الاتصال متاح لكن الخادم السحابي غير مربوط بعد؛ البيانات محفوظة على هذا الجهاز ولن تُرفع حتى يُضبط VITE_SYNC_URL. صدّر نسخة احتياطية للاحتفاظ بها.')
+                          : 'بانتظار عودة الشبكة — ستُرفع الحزمة تلقائياً بمجرد الاتصال.'}
+                      </span>
+                      <div className="flex gap-8 mt-8" style={{ flexWrap: 'wrap' }}>
+                        <button className="btn btn-primary btn-sm" onClick={() => void syncNow().then((r) => toast(r.message, r.ok ? 'success' : 'error'))} disabled={syncing}>
+                          {syncing ? <RefreshCw size={14} className="spin" /> : <CloudUpload size={14} />} مزامنة الآن
+                        </button>
+                        <button className="btn btn-ghost btn-sm" onClick={exportBackup}><Download size={14} /> تنزيل الحزمة كنسخة احتياطية</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => { if (window.confirm('حذف قائمة الانتظار؟ لن تُفقد البيانات الحالية لكن سيُلغى تسجيل ما ينتظر الرفع.')) { discardPending(); toast('تم مسح قائمة الانتظار'); } }}><Trash2 size={14} /> مسح القائمة</button>
+                      </div>
+                    </span>
+                  </div>
+                )}
+                {lastQueuePush && (
+                  <div className={`callout ${lastQueuePush.ok ? 'callout-ok' : 'callout-warn'} mb-14`}>
+                    {lastQueuePush.ok ? <Check size={16} /> : <CloudOff size={16} />}
+                    <span>آخر محاولة مزامنة ({new Date(lastQueuePush.at).toLocaleTimeString('ar-EG')}): {lastQueuePush.message}</span>
+                  </div>
+                )}
+                <p className="small muted">يعمل التطبيق كاملاً دون إنترنت: كل العمليات تُحفظ على الجهاز وتُسجَّل في قائمة الانتظار، وعند عودة الشبكة تُرفع تلقائياً إلى الخادم السحابي إن كان مربوطاً (متغير البيئة <span dir="ltr">VITE_SYNC_URL</span>).</p>
+              </div>
               <div className="card">
                 <div className="card-title"><ShieldCheck size={18} /> فحص سلامة البيانات</div>
                 <p className="small muted mb-14">يفحص اتساق قاعدة البيانات: توازن القيود، سلامة مراجع السندات، تكرار أرقام السندات، الحسابات المستخدمة، والكميات المنطقية.</p>

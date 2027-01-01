@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, ArrowLeftRight, Bell, BookOpen, Boxes, CalendarClock, CheckCircle2, ClipboardCheck,
   Coins, Download, FileBarChart, Home, Info, Landmark, Lock, LogOut, Menu, PackageCheck, ReceiptText,
-  Settings as SettingsIcon, Truck, Wallet, Warehouse, X,
+  Settings as SettingsIcon, Truck, Wallet, Warehouse, X, CloudOff, CloudUpload, RefreshCw, FileSpreadsheet,
 } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
 import { activeWarehouses, can, computeAlerts, ROLE_NAMES, warehouseName } from './lib';
@@ -11,6 +11,7 @@ import Dashboard from './screens/Dashboard';
 import { IssuanceScreen, PackagingScreen, ReceiptsScreen, SummaryScreen } from './screens/Warehouse';
 import { ChartScreen, CurrenciesScreen, ExpensesScreen, JournalsScreen, ReportsScreen } from './screens/Accounting';
 import SettingsScreen from './screens/Settings';
+import ExcelImportScreen from './screens/ExcelImport';
 import { InventoryScreen, TransfersScreen } from './screens/Operations';
 import { BankRecScreen, PeriodsScreen } from './screens/AccountingOps';
 import type { RouteParam, ScreenId } from './types';
@@ -39,6 +40,9 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
     { id: 'bankrec', label: 'المطابقة البنكية', icon: <Landmark size={19} />, show: (r) => can(r as never, 'accounting.create') || can(r as never, 'reports.view') },
     { id: 'periods', label: 'إقفال الفترات', icon: <CalendarClock size={19} />, show: (r) => can(r as never, 'accounting.post') || can(r as never, 'settings.manage') || can(r as never, 'reports.view') },
   ] },
+  { title: 'البيانات', items: [
+    { id: 'import', label: 'استيراد من إكسل', icon: <FileSpreadsheet size={19} />, show: (r) => can(r as never, 'settings.manage') || can(r as never, 'receipts.create') || can(r as never, 'issuance.create') },
+  ] },
   { title: 'الإدارة', items: [
     { id: 'settings', label: 'الإعدادات والقوائم', icon: <SettingsIcon size={19} />, show: ALL },
   ] },
@@ -60,7 +64,7 @@ function Toasts() {
 }
 
 function Shell() {
-  const { db, currentUser, setSessionUser, update, lastSync, toasts, activeWarehouseId, setActiveWarehouseId, recovered } = useStore();
+  const { db, currentUser, setSessionUser, update, lastSync, toasts, activeWarehouseId, setActiveWarehouseId, recovered, online, pending, pendingSizeKB, syncing, syncNow, cloudUrl } = useStore();
   const [screen, setScreen] = useState<ScreenId>('dashboard');
   const [param, setParam] = useState<RouteParam | undefined>(undefined);
   const [locked, setLocked] = useState(false);
@@ -68,7 +72,7 @@ function Shell() {
   const [bellOpen, setBellOpen] = useState(false);
   const [installEvt, setInstallEvt] = useState<Event | null>(null);
   const [recoveryDismissed, setRecoveryDismissed] = useState(false);
-  const [online, setOnline] = useState<boolean>(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
+
   const lastActiveRef = useRef<number>(Date.now());
   const hiddenAtRef = useRef<number | null>(null);
 
@@ -79,14 +83,6 @@ function Shell() {
     const onBefore = (e: Event) => { e.preventDefault(); setInstallEvt(e); };
     window.addEventListener('beforeinstallprompt', onBefore);
     return () => window.removeEventListener('beforeinstallprompt', onBefore);
-  }, []);
-
-  /* حالة الاتصال بالشبكة — التطبيق يعمل محلياً ويُظهر حالة الاتصال في الترويسة */
-  useEffect(() => {
-    const sync = () => setOnline(navigator.onLine !== false);
-    window.addEventListener('online', sync);
-    window.addEventListener('offline', sync);
-    return () => { window.removeEventListener('online', sync); window.removeEventListener('offline', sync); };
   }, []);
 
   /* القفل التلقائي */
@@ -175,7 +171,8 @@ function Shell() {
       case 'currencies': return <CurrenciesScreen />;
       case 'periods': return <PeriodsScreen />;
       case 'bankrec': return <BankRecScreen />;
-      case 'settings': return <SettingsScreen routeParam={param} />;
+      case 'import': return <ExcelImportScreen />;
+      case 'settings': return <SettingsScreen routeParam={param} navigate={navigate} />;
       default: return <Dashboard navigate={navigate} />;
     }
   })();
@@ -235,6 +232,12 @@ function Shell() {
               ))}
             </select>
           )}
+          {pending && pending.count > 0 && (
+            <button className="pending-chip sink-hide-m" onClick={() => void syncNow()} disabled={syncing} title="رفع التعديلات المعلّقة الآن">
+              {syncing ? <RefreshCw size={14} className="spin-slow" /> : <CloudUpload size={14} />}
+              {pending.count} تعديلاً معلّقاً — مزامنة الآن
+            </button>
+          )}
           <span className={`sync-pill sink-hide-m ${online ? '' : 'offline'}`} title={online ? 'جميع التعديلات محفوظة ومتزامنة لحظياً بين نوافذ هذا الجهاز' : 'لا يوجد اتصال بالشبكة — التعديلات تُحفظ محلياً وتُزامن عند عودة الاتصال'}>
             <span className="sync-dot" /> {online ? 'مُزامن لحظياً' : 'يعمل دون اتصال'} · {new Date(lastSync).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}
           </span>
@@ -270,6 +273,17 @@ function Shell() {
           <button className="icon-btn red" title="تسجيل الخروج" onClick={logout}><LogOut size={17} /></button>
         </header>
 
+        {!online && (
+          <div className="recovery-banner is-offline" role="status">
+            <CloudOff size={18} />
+            <span style={{ flex: 1 }}>
+              <b>وضع عدم الاتصال الكامل:</b> لا يوجد اتصال بالشبكة — التطبيق يعمل بشكل كامل وتُحفظ كل العمليات على هذا الجهاز.
+              {pending && pending.count > 0
+                ? <span className="small" style={{ display: 'block', marginTop: 2 }}>يوجد {pending.count} تعديلاً معلّقاً (≈ {pendingSizeKB} ك.ب) بانتظار المزامنة — ستُرفع تلقائياً فور عودة الشبكة.</span>
+                : <span className="small" style={{ display: 'block', marginTop: 2 }}>أي تعديل تجريه الآن سيُسجَّل في قائمة الانتظار ويُزامن تلقائياً عند عودة الاتصال.</span>}
+            </span>
+          </div>
+        )}
         {recovered && !recoveryDismissed && (
           <div className={`recovery-banner ${recovered.status === 'reset' ? 'is-reset' : 'is-repaired'}`} role="status">
             <AlertCircle size={18} />

@@ -2,6 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import type { DB, User } from './types';
 import { seedDB, WH_MAIN } from './seed';
 import { checkDBIntegrity, deviceName, repairDB, setPrintBrand, uid, validateDBShape } from './lib';
+import { queueClear, queueLoad, queueSave, queueSizeKB, type PendingSync } from './queue';
+import { pushQueue, syncConfig } from './sync';
 
 const DB_KEY = 'ti.db.v1';
 const SESSION_KEY = 'ti.session.v1';
@@ -25,6 +27,18 @@ interface StoreCtx {
   importBackup: (raw: unknown, mode?: 'merge' | 'replace') => ImportResult;
   /** نتيجة الاسترجاع التلقائي عند الإقلاع (تلف جزئي أُصلح، أو إعادة بذر كاملة) */
   recovered: { status: 'repaired' | 'reset'; reason: string; brokenRaw?: string } | null;
+  /* ---------- وضع عدم الاتصال الكامل وقائمة انتظار المزامنة ---------- */
+  online: boolean;
+  /** التعديلات المحفوظة محلياً بانتظار المزامنة (فارغة عند وجود اتصال أو بعد نجاح الرفع) */
+  pending: PendingSync | null;
+  pendingSizeKB: number;
+  syncing: boolean;
+  lastQueuePush: { ok: boolean; message: string; at: string } | null;
+  cloudUrl: string;
+  /** محاولة رفع/مزامنة الحزمة المعلّقة الآن */
+  syncNow: () => Promise<{ ok: boolean; message: string; at: string }>;
+  /** حذف الحزمة المعلّقة (بعد رفعها يدوياً من نسخة احتياطية مثلاً) */
+  discardPending: () => void;
   resetDemo: () => void;
   lastSync: string;
   toasts: Toast[];
@@ -156,7 +170,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [lastSync, setLastSync] = useState<string>(new Date().toISOString());
+  const [online, setOnline] = useState<boolean>(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
+  const [pending, setPending] = useState<PendingSync | null>(() => queueLoad());
+  const [syncing, setSyncing] = useState(false);
+  const [lastQueuePush, setLastQueuePush] = useState<{ ok: boolean; message: string; at: string } | null>(null);
+  const onlineRef = useRef(online);
   const skipNextSave = useRef(false);
+  const firstSaveRef = useRef(true);
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   const currentUser = db.users.find((u) => u.id === sessionUserId && u.active) ?? null;
@@ -173,17 +193,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const dismissToast = useCallback((id: string) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
-  /* حفظ محلي + مزامنة لحظية بين الأجهزة/التبويبات عبر BroadcastChannel */
+  /* حفظ محلي + مزامنة لحظية بين الأجهزة/التبويبات عبر BroadcastChannel + تسجيل التعديلات في قائمة الانتظار عند انقطاع الاتصال */
   useEffect(() => {
     if (skipNextSave.current) { skipNextSave.current = false; return; }
     try { localStorage.setItem(DB_KEY, JSON.stringify(db)); } catch {
       toast('مساحة التخزين المحلية ممتلئة — صدّر نسخة احتياطية', 'error');
     }
+    if (firstSaveRef.current) {
+      firstSaveRef.current = false;
+    } else if (!online) {
+      // وضع عدم الاتصال: كل تعديل يُسجَّل في قائمة انتظار المزامنة (تُرفع تلقائياً عند عودة الشبكة)
+      const q = queueSave(db, queueLoad()?.count ?? 0, deviceName());
+      setPending(q);
+    }
     try {
       channelRef.current?.postMessage({ type: 'db-updated', from: TAB_ID, ts: new Date().toISOString() });
     } catch { /* تجاهل */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [db]);
+  }, [db, online]);
+
+  /* متابعة حالة الشبكة: عند العودة تُرفع قائمة الانتظار تلقائياً */
+  useEffect(() => {
+    const goOnline = () => setOnline(true);
+    const goOffline = () => setOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => { window.removeEventListener('online', goOnline); window.removeEventListener('offline', goOffline); };
+  }, []);
+
+  useEffect(() => { onlineRef.current = online; }, [online]);
 
   useEffect(() => {
     let ch: BroadcastChannel | null = null;
@@ -343,6 +381,40 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     toast('تمت إعادة تعيين البيانات التجريبية');
   }, [toast]);
 
+  const syncNow = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const res = await pushQueue(queueLoad());
+      // نُبقي الحزمة معلّقة إن لم يكن هناك خادم مربوط أو لا يوجد اتصال — حتى لا تضيع من العلاقة
+      const stillLocal = res.message.includes('غير مربوط') || res.message.includes('لا يوجد اتصال');
+      if (res.ok && !stillLocal) setPending(null);
+      else setPending(queueLoad());
+      setLastQueuePush(res);
+      setLastSync(new Date().toISOString());
+      return res;
+    } finally { setSyncing(false); }
+  }, []);
+
+  const discardPending = useCallback(() => { queueClear(); setPending(null); }, []);
+
+  /** عند عودة الاتصال: رفع ما تَراكم من تعديلات أثناء انقطاع الشبكة */
+  useEffect(() => {
+    if (!online) return;
+    const q = queueLoad();
+    if (!q) return;
+    void (async () => {
+      setSyncing(true);
+      const res = await pushQueue(q);
+      setLastQueuePush(res);
+      const stillLocal = res.message.includes('غير مربوط') || res.message.includes('لا يوجد اتصال');
+      if (res.ok && !stillLocal) { setPending(null); toast(res.message); }
+      else { setPending(queueLoad()); if (res.ok) toast(res.message, 'info'); }
+      setSyncing(false);
+      setLastSync(new Date().toISOString());
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
+
   const recovered = useMemo(
     () => (boot.status === 'reset' || boot.status === 'repaired'
       ? { status: boot.status, reason: boot.reason, brokenRaw: boot.brokenRaw }
@@ -368,6 +440,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (issues.length) console.warn(`[Integrity] ${issues.length} مشكلة في البيانات:`, issues.slice(0, 5).map((i) => i.message));
   }, [db]);
 
-  const value: StoreCtx = { db, currentUser, setSessionUser, activeWarehouseId, setActiveWarehouseId, update, replaceDB, importBackup, recovered, resetDemo, lastSync, toasts, toast, dismissToast };
+  const pendingSizeKB = useMemo(() => queueSizeKB(pending), [pending]);
+  const cloudUrl = syncConfig().url;
+
+  const value: StoreCtx = {
+    db, currentUser, setSessionUser, activeWarehouseId, setActiveWarehouseId, update, replaceDB, importBackup, recovered,
+    online, pending, pendingSizeKB, syncing, lastQueuePush, cloudUrl, syncNow, discardPending,
+    resetDemo, lastSync, toasts, toast, dismissToast,
+  };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
