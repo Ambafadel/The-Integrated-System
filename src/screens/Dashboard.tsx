@@ -65,7 +65,7 @@ export default function Dashboard({ navigate }: { navigate: (s: ScreenId, p?: Ro
       <section className="hero">
         <div className="hero-inner">
           <div className="hero-logo">
-            <img src={db.settings.logoDataUrl || '/icons/icon-512.png'} alt="شعار المنشأة" />
+            <img src={db.settings.logoDataUrl || 'icons/icon-512.png'} alt="شعار المنشأة" />
           </div>
           <div style={{ flex: 1, minWidth: 240 }}>
             <h1>{db.settings.establishmentName || 'النظام المتكامل'}</h1>

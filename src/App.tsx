@@ -175,7 +175,7 @@ function Shell() {
       {/* الشريط الجانبي */}
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <div className="sidebar-logo"><img src="/icons/icon-512.png" alt="النظام المتكامل — عمار بافضل" /></div>
+          <div className="sidebar-logo"><img src="icons/icon-512.png" alt="النظام المتكامل — عمار بافضل" /></div>
           <h2>النظام المتكامل</h2>
           <p>{db.settings.establishmentName}</p>
           <p className="sig">عمار بافضل</p>
@@ -203,7 +203,7 @@ function Shell() {
             <Menu size={18} />
           </button>
           <div className="topbar-title">
-            <img src="/icons/icon-192.png" alt="" />
+            <img src="icons/icon-192.png" alt="" />
             <span style={{ minWidth: 0 }}>
               <b>النظام المتكامل</b>
               <span>{db.settings.establishmentName}</span>

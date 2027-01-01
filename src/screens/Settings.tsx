@@ -303,7 +303,7 @@ export default function SettingsScreen({ routeParam }: { routeParam?: RouteParam
             <div className="card-title"><Building2 size={18} /> بيانات المنشأة الظاهرة على الصفحة الرئيسية</div>
             <div className="text-center mb-14">
               <div className="logo-preview">
-                <img src={est.logoDataUrl || '/icons/icon-512.png'} alt="شعار المنشأة" />
+                <img src={est.logoDataUrl || 'icons/icon-512.png'} alt="شعار المنشأة" />
               </div>
               <div className="flex gap-8 mt-14" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
                 <button className="btn btn-ghost btn-sm" onClick={() => logoInput.current?.click()}><Camera size={15} /> رفع شعار المنشأة</button>

@@ -177,7 +177,7 @@ export function LoginScreen() {
   return (
     <div className="auth-screen">
       <div className="auth-card">
-        <div className="auth-logo"><img src="/icons/icon-512.png" alt="النظام المتكامل — عمار بافضل" /></div>
+        <div className="auth-logo"><img src="icons/icon-512.png" alt="النظام المتكامل — عمار بافضل" /></div>
         <h1>النظام المتكامل</h1>
         <p className="auth-sub">منصة المخازن والمحاسبة الموحّدة<br />توقيع <span className="font-calligraphy" style={{ color: '#b3122e', fontWeight: 700 }}>عمار بافضل</span> — إدارة، رقابة، وتقارير لحظية</p>
 
